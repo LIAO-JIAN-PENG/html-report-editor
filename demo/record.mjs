@@ -1,7 +1,9 @@
 // Scripted product demo → demo/raw/*.webm (convert with ffmpeg, see README).
-// Run: npm run build && node demo/record.mjs
+// Run: npm run build && node demo/tts.mjs <provider> && node demo/record.mjs && node demo/mix.mjs
+// Each segment holds at least as long as its narration (demo/audio/vo/durations.json);
+// demo/raw/timeline.json records segment starts and sound-effect cues for the mixer.
 import { chromium } from '@playwright/test';
-import { readFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -16,6 +18,12 @@ const savedPath = path.join(rawDir, 'saved.html');
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: rawDir, size: { width: W, height: H } }, acceptDownloads: true });
 const page = await context.newPage();
+const t0 = Date.now(); // the recorded video starts with the page
+const timeline = { segments: [], sfx: [] };
+const mark = (type, extra = {}) => timeline.sfx.push({ t: Date.now() - t0, type, ...extra });
+const narration = JSON.parse(readFileSync(path.join(root, 'demo/narration.json'), 'utf8'));
+let voDur = {};
+try { voDur = JSON.parse(readFileSync(path.join(root, 'demo/audio/vo/durations.json'), 'utf8')).durations; } catch { /* silent cut */ }
 await page.addInitScript(() => { window.__HED_FORCE_DOWNLOAD = true; });
 page.on('download', (d) => d.saveAs(savedPath));
 await page.goto(pathToFileURL(path.join(root, 'editor.html')).href);
@@ -65,6 +73,7 @@ async function moveTo(x, y, ms = 650) {
   }
 }
 async function ripple() {
+  mark('click');
   await page.evaluate(([x, y]) => {
     const r = Object.assign(document.createElement('div'), { className: 'demo-ripple' });
     r.style.left = `${x}px`; r.style.top = `${y}px`; document.body.appendChild(r); setTimeout(() => r.remove(), 600);
@@ -84,17 +93,23 @@ async function click(locator, { double = false, dx = 0 } = {}) {
   await wait(250);
 }
 async function caption(text, hold = 0) {
+  mark('whoosh');
   await page.evaluate((t) => { const c = document.getElementById('demo-caption'); c.textContent = t; c.classList.add('show'); }, text);
   if (hold) await wait(hold);
 }
 async function key(combo, label) {
   await page.evaluate((l) => { const k = document.getElementById('demo-key'); k.textContent = l; k.classList.add('show'); }, label);
   await wait(350);
+  mark('key');
   await page.keyboard.press(combo);
   await wait(700);
   await page.evaluate(() => document.getElementById('demo-key').classList.remove('show'));
 }
-async function typeSlow(text) { await page.keyboard.type(text, { delay: 75 }); }
+async function typeSlow(text) {
+  const start = Date.now() - t0;
+  await page.keyboard.type(text, { delay: 75 });
+  mark('typing', { t: start, dur: Date.now() - t0 - start });
+}
 async function scrollReport(selector) {
   await frame.locator(selector).evaluate((el) => {
     const top = el.getBoundingClientRect().top + el.ownerDocument.defaultView.scrollY - 140;
@@ -114,102 +129,100 @@ async function dropFile(name, text) {
   await frame.locator('h1').waitFor();
 }
 
-// ---------- the story ----------
-await wait(1800);
+// ---------- the story: one action per narration segment ----------
+const VO_LEAD = 250, VO_TAIL = 650; // narration starts 250ms into a segment; breathe after it
+const actions = {
+  async hook() { await wait(800); },
+  async open() {
+    await moveTo(720, 470, 900);
+    await wait(500);
+    await dropFile('q3-report.html', sample);
+    await frame.locator('#flow svg').waitFor({ timeout: 20000 });
+    await wait(900);
+  },
+  async title() {
+    await click(frame.locator('h1'), { double: true });
+    await page.keyboard.press('ControlOrMeta+A');
+    await typeSlow('Lumen Notes Q3 營運報告（主管簡報版）');
+    await key('Enter', 'Enter');
+  },
+  async caption() {
+    await scrollReport('#chart');
+    await click(frame.locator('#chart figcaption'), { double: true });
+    await page.keyboard.press('ControlOrMeta+A');
+    await typeSlow('圖 1：1–9 月 MAU（萬人）。AI 摘要上線後連續三個月創新高。');
+    await key('Enter', 'Enter');
+  },
+  async table() {
+    await scrollReport('#kpi');
+    await click(frame.locator('tbody tr:nth-child(3) td:nth-child(3)'), { double: true });
+    await page.keyboard.press('ControlOrMeta+A');
+    await typeSlow('26%');
+    await key('Enter', 'Enter');
+    await click(frame.locator('tbody tr:nth-child(3) td:nth-child(4)'), { double: true });
+    await page.keyboard.press('ControlOrMeta+A');
+    await typeSlow('-5pt');
+    await key('Enter', 'Enter');
+  },
+  async para() {
+    await scrollReport('#growth > p');
+    await click(frame.locator('#growth > p'));
+    await wait(500);
+    await key('Delete', 'Delete');
+  },
+  async chart() {
+    await scrollReport('#flow');
+    await click(frame.locator('#flow svg').first());
+    await wait(400);
+    await key('ArrowUp', '↑');
+    await wait(300);
+    await key('Delete', 'Delete');
+  },
+  async undo() {
+    await wait(300);
+    await key('ControlOrMeta+Z', '⌘ Z');
+    await frame.locator('#flow svg').waitFor();
+    await wait(600);
+  },
+  async save() {
+    await click(page.locator('#btn-save'));
+    await wait(1200);
+    for (let i = 0; i < 20 && !existsSync(savedPath); i++) await wait(200);
+    await dropFile('q3-report.html', readFileSync(savedPath, 'utf8'));
+    await frame.locator('#flow svg').waitFor({ timeout: 20000 });
+    await scrollReport('#growth');
+    await wait(700);
+    await scrollReport('#flow');
+  },
+  async outro() { await wait(400); },
+};
+
+await wait(1600);
+mark('swell');
 await page.evaluate(() => document.getElementById('demo-card').classList.add('hide'));
 await wait(700);
 
-// 1
-await caption("AI 生成的報告很好，但想微調就得重新生成？", 3800);
+for (const seg of narration.segments) {
+  const start = Date.now() - t0;
+  timeline.segments.push({ id: seg.id, t: start, voAt: start + VO_LEAD });
+  await caption(seg.caption);
+  await actions[seg.id]();
+  const need = VO_LEAD + (voDur[seg.id] || 2000) + VO_TAIL;
+  const spent = Date.now() - t0 - start;
+  if (spent < need) await wait(need - spent);
+}
 
-// 2
-await caption('開啟報告：把 HTML 檔拖進來即可');
-await moveTo(720, 470, 900);
-await wait(600);
-await dropFile('q3-report.html', sample);
-await frame.locator('#flow svg').waitFor({ timeout: 20000 });
-await wait(2200);
-
-// 3
-await caption('雙擊標題，直接修改');
-await click(frame.locator('h1'), { double: true });
-await page.keyboard.press('ControlOrMeta+A');
-await typeSlow('Lumen Notes Q3 營運報告（主管簡報版）');
-await wait(300);
-await key('Enter', 'Enter');
-await wait(1500);
-
-// 4
-await caption('修改圖表下方的說明文字');
-await scrollReport('#chart');
-await click(frame.locator('#chart figcaption'), { double: true });
-await page.keyboard.press('ControlOrMeta+A');
-await typeSlow('圖 1：1–9 月 MAU（萬人）。AI 摘要上線後連續三個月創新高。');
-await key('Enter', 'Enter');
-await wait(1500);
-
-// 5
-await caption('表格數字直接改');
-await scrollReport('#kpi');
-const cell = frame.locator('tbody tr:nth-child(3) td:nth-child(3)');
-await click(cell, { double: true });
-await page.keyboard.press('ControlOrMeta+A');
-await typeSlow('26%');
-await key('Enter', 'Enter');
-const delta = frame.locator('tbody tr:nth-child(3) td:nth-child(4)');
-await click(delta, { double: true });
-await page.keyboard.press('ControlOrMeta+A');
-await typeSlow('-5pt');
-await key('Enter', 'Enter');
-await wait(700);
-
-// 6
-await caption('多餘段落：點一下選取，按 Delete');
-await scrollReport('#growth > p');
-await click(frame.locator('#growth > p'));
-await wait(700);
-await key('Delete', 'Delete');
-await wait(1500);
-
-// 7
-await caption('整個圖表也能刪除：↑ 選到外層，再按 Delete');
-await scrollReport('#flow');
-await click(frame.locator('#flow svg').first());
-await wait(500);
-await key('ArrowUp', '↑');
-await wait(500);
-await key('Delete', 'Delete');
-await wait(1000);
-
-// 8
-await caption('刪錯了？⌘Z 一鍵復原');
-await key('ControlOrMeta+Z', '⌘ Z');
-await frame.locator('#flow svg').waitFor();
-await wait(2200);
-
-// 9
-await caption('儲存後重新開啟，圖表依然正常運作');
-await click(page.locator('#btn-save'));
-await wait(1800);
-for (let i = 0; i < 20 && !(await import('node:fs')).existsSync(savedPath); i++) await wait(200);
-await dropFile('q3-report.html', readFileSync(savedPath, 'utf8'));
-await frame.locator('#flow svg').waitFor({ timeout: 20000 });
-await wait(800);
-await scrollReport('#growth');
-await wait(1200);
-await scrollReport('#flow');
-await wait(2200);
-
-// 10
-await caption('HTML Report Editor：小修改，不必再叫 AI 重來', 2600);
+mark('swell');
 await page.evaluate(() => {
   const c = document.getElementById('demo-card');
   c.querySelector('p').textContent = '單一檔案・免安裝・圖表原樣保留';
   c.classList.remove('hide');
 });
-await wait(3000);
+await wait(3200);
+timeline.end = Date.now() - t0;
 
 const video = await page.video().path();
 await context.close();
 await browser.close();
-console.log(`video: ${video}`);
+writeFileSync(path.join(rawDir, 'timeline.json'), JSON.stringify({ video, ...timeline }, null, 2));
+console.log(`video: ${video}  (${(timeline.end / 1000).toFixed(1)}s, ${timeline.sfx.length} sfx cues)`);
