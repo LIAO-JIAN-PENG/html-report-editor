@@ -42,10 +42,21 @@ export const labelOf = (tag) => LABELS[tag] || tag;
  * @param {{onSelect?:Function,onEdit?:Function,onNotice?:Function,onKey?:Function}} cb
  */
 export function mountView(iframe, model, cb = {}) {
+  // Attach as soon as the new srcdoc document exists — NOT on `load`, which
+  // waits for the report's CDN scripts and would ignore early clicks.
+  const previous = iframe.contentDocument;
+  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
+  iframe.srcdoc = sourceForView(model);
   return new Promise((resolve) => {
-    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
-    iframe.addEventListener('load', () => resolve(attach(iframe, model, cb)), { once: true });
-    iframe.srcdoc = sourceForView(model);
+    const poll = () => {
+      const doc = iframe.contentDocument;
+      if (doc && doc !== previous && doc.URL === 'about:srcdoc' && doc.documentElement) {
+        resolve(attach(iframe, model, cb));
+      } else {
+        setTimeout(poll, 4);
+      }
+    };
+    poll();
   });
 }
 
@@ -139,6 +150,7 @@ function attach(iframe, model, cb) {
     el.classList.add('hed-editing');
     el.focus();
     refreshLabel();
+    cb.onEditState?.(true);
   };
 
   const finish = () => {
@@ -147,6 +159,7 @@ function attach(iframe, model, cb) {
     e.el.removeAttribute('contenteditable');
     e.el.classList.remove('hed-editing');
     refreshLabel();
+    cb.onEditState?.(false);
     return e;
   };
 

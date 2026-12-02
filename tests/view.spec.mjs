@@ -121,3 +121,18 @@ test('select parent and keys forwarded', async ({ page }) => {
   await page.keyboard.press('Delete');
   expect((await events(page)).key).toContain('Delete');
 });
+
+test('interactive before slow report scripts finish loading', async ({ page }) => {
+  await page.route('**/mermaid*/**', async (route) => { await new Promise((r) => setTimeout(r, 4000)); await route.continue(); });
+  await page.goto('/tests/harness.html');
+  await page.waitForFunction(() => window.hedReady);
+  const ms = await page.evaluate(async () => {
+    const html = await (await fetch('/samples/ai-report.html')).text();
+    const t = performance.now();
+    await window.mount(html);
+    return performance.now() - t;
+  });
+  expect(ms).toBeLessThan(2000);
+  await page.frameLocator('#view').locator('h1').click();
+  expect((await events(page)).select.at(-1)).toMatchObject({ tag: 'h1' });
+});

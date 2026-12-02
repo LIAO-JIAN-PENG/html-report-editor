@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML Report Editor</title>
+<style>
+/* Design tokens — the whole look is driven from here (UI upgrades start here). */
+:root {
+  --c-chrome: #1c2740;      /* ink-navy editor frame */
+  --c-chrome-2: #26334f;
+  --c-chrome-text: #e7ecf7;
+  --c-chrome-mute: #93a0bd;
+  --c-desk: #dfe3ea;        /* the desk the report sheet sits on */
+  --c-paper: #ffffff;
+  --c-ink: #1d2433;
+  --c-select: #3355e0;      /* proof mark: selected (same as in-report outline) */
+  --c-edit: #d97706;        /* proof mark: editing */
+  --c-delete: #c8372b;      /* proof mark: delete */
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --bar-h: 52px;
+  --status-h: 34px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Segoe UI", system-ui, sans-serif;
+  --shadow-sheet: 0 1px 2px rgba(28, 39, 64, .08), 0 12px 40px rgba(28, 39, 64, .12);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid; grid-template-rows: var(--bar-h) 1fr auto;
+  font: 14px/1.5 var(--font-ui); color: var(--c-ink); background: var(--c-desk);
+}
+[hidden] { display: none !important; }
+body:not(.has-doc) [data-needs-doc] { display: none; }
+
+/* ---------- toolbar ---------- */
+.bar {
+  display: flex; align-items: center; gap: 14px; padding: 0 14px;
+  background: var(--c-chrome); color: var(--c-chrome-text);
+}
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 650; letter-spacing: .01em; color: #fff; }
+.file { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; padding-left: 14px; border-left: 1px solid var(--c-chrome-2); }
+#filename { color: var(--c-chrome-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dirty {
+  display: inline-flex; align-items: center; gap: 6px; color: #ffd08a; font-size: 12px;
+}
+#dirty::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c-edit); }
+.group { display: flex; gap: 6px; align-items: center; }
+
+.btn {
+  font: inherit; font-weight: 550; cursor: pointer; border-radius: var(--radius-s);
+  height: 32px; padding: 0 12px; border: 1px solid transparent;
+  background: var(--c-chrome-2); color: var(--c-chrome-text);
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+.btn:hover:not(:disabled) { background: #31406a; }
+.btn:disabled { opacity: .38; cursor: default; }
+.btn:focus-visible { outline: 2px solid #9fb3ff; outline-offset: 2px; }
+.btn.icon { width: 34px; padding: 0; display: grid; place-items: center; }
+.btn.icon svg { width: 17px; height: 17px; }
+.btn.ghost { background: transparent; border-color: var(--c-chrome-2); }
+.btn.primary { background: var(--c-select); color: #fff; }
+.btn.primary:hover:not(:disabled) { background: #2945c4; }
+.btn.danger:hover:not(:disabled) { background: var(--c-delete); color: #fff; }
+.btn.lg { height: 42px; padding: 0 20px; font-size: 15px; }
+
+/* ---------- stage ---------- */
+#stage { position: relative; min-height: 0; }
+#report { display: block; width: 100%; height: 100%; border: 0; background: var(--c-paper); }
+
+.empty { height: 100%; display: grid; place-items: center; padding: 32px; }
+.sheet {
+  width: min(620px, 100%); background: var(--c-paper); border-radius: var(--radius-m);
+  box-shadow: var(--shadow-sheet); padding: 56px 52px 40px; text-align: left;
+  border: 2px dashed transparent; transition: border-color .15s;
+}
+.sheet h1 { font-size: 26px; line-height: 1.35; margin: 0 0 10px; font-weight: 700; }
+.sheet p { margin: 0 0 28px; color: #4d5668; font-size: 15px; }
+.actions .btn.ghost { color: var(--c-ink); border-color: #c8cfdb; }
+.actions .btn.ghost:hover { background: #f0f2f6; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.howto {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 36px 0 0;
+  padding-top: 20px; border-top: 1px solid #eceff4;
+}
+.howto div { margin: 0; }
+.howto dt { font-weight: 650; font-size: 13px; }
+.howto dd { margin: 2px 0 0; color: #6a7386; font-size: 13px; }
+kbd {
+  font: 600 11.5px/1 var(--font-ui); padding: 3px 6px; border-radius: 4px;
+  background: #eef1f6; border: 1px solid #d5dbe6; color: var(--c-ink);
+}
+
+#dragcover {
+  position: absolute; inset: 12px; border: 2px dashed var(--c-select); border-radius: var(--radius-m);
+  background: rgba(51, 85, 224, .08); display: grid; place-items: center; pointer-events: none;
+}
+#dragcover p { background: var(--c-select); color: #fff; padding: 10px 18px; border-radius: 999px; font-weight: 600; }
+
+/* ---------- status bar ---------- */
+.status {
+  display: flex; align-items: center; gap: 14px; height: var(--status-h); padding: 0 14px;
+  background: var(--c-chrome); color: var(--c-chrome-mute); font-size: 12.5px; overflow: hidden;
+}
+#crumbs { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; min-width: 0; overflow: hidden; }
+#crumbs li { white-space: nowrap; }
+#crumbs li + li::before { content: "›"; margin-right: 4px; opacity: .6; }
+#crumbs li:last-child { color: #fff; font-weight: 600; }
+.mode { padding: 2px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.mode:empty { display: none; }
+.mode[data-kind="editable"] { background: rgba(51, 85, 224, .25); color: #c7d3ff; }
+.mode[data-kind="editing"] { background: rgba(217, 119, 6, .28); color: #ffd9a8; }
+.mode[data-kind="locked"] { background: rgba(200, 55, 43, .22); color: #ffc2bb; }
+.hints { margin-left: auto; white-space: nowrap; }
+.hints kbd { background: var(--c-chrome-2); border-color: #3a4870; color: var(--c-chrome-text); }
+
+/* ---------- toast ---------- */
+#toast {
+  position: fixed; left: 50%; bottom: calc(var(--status-h) + 18px); transform: translate(-50%, 8px);
+  background: var(--c-chrome); color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 550;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .2); opacity: 0; pointer-events: none;
+  transition: opacity .18s, transform .18s; max-width: 80vw;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast[data-kind="error"] { background: var(--c-delete); }
+#toast[data-kind="ok"]::before { content: "✓ "; }
+
+@media (max-width: 760px) {
+  .brand span, .hints, .btn.ghost#btn-open { display: none; }
+  .sheet { padding: 36px 24px 28px; }
+  .howto { grid-template-columns: repeat(2, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="bar" role="toolbar" aria-label="編輯工具列">
+  <div class="brand" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 3h9l5 5v13H5z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 17l7.5-7.5 2 2L10 19H8z" fill="var(--c-select)"/></svg>
+    <span>Report Editor</span>
+  </div>
+  <div class="file">
+    <span id="filename">尚未開啟報告</span>
+    <span id="dirty" hidden>已修改</span>
+  </div>
+  <div class="group" data-needs-doc>
+    <button id="btn-open" class="btn ghost" title="開啟其他報告">開啟</button>
+  </div>
+  <div class="group" data-needs-doc>
+    <button id="btn-undo" class="btn icon" title="復原 (⌘Z)" aria-label="復原" disabled>
+      <svg viewBox="0 0 24 24"><path d="M9 7H4V2M4 7a8 8 0 1 1-1 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+    <button id="btn-redo" class="btn icon" title="重做 (⌘⇧Z)" aria-label="重做" disabled>
+      <svg viewBox="0 0 24 24"><path d="M15 7h5V2M20 7a8 8 0 1 0 1 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+    <button id="btn-delete" class="btn danger" title="刪除選取的元素 (Delete)" disabled>刪除</button>
+  </div>
+  <div class="group end" data-needs-doc>
+    <button id="btn-saveas" class="btn ghost" disabled>另存新檔</button>
+    <button id="btn-save" class="btn primary" title="儲存 (⌘S)" disabled>儲存</button>
+  </div>
+</header>
+
+<main id="stage">
+  <section id="empty" class="empty">
+    <div class="sheet" id="dropzone">
+      <h1>把 AI 生成的 HTML 報告拖到這裡</h1>
+      <p>直接在報告上改字、刪段落，圖表與流程圖保持原樣。</p>
+      <div class="actions">
+        <button id="btn-open-empty" class="btn primary lg">開啟檔案</button>
+        <button id="btn-sample" class="btn ghost lg">載入範例報告</button>
+      </div>
+      <dl class="howto">
+        <div><dt>點一下</dt><dd>選取</dd></div>
+        <div><dt>雙擊</dt><dd>改字</dd></div>
+        <div><dt><kbd>Delete</kbd></dt><dd>刪除</dd></div>
+        <div><dt><kbd>⌘Z</kbd></dt><dd>復原</dd></div>
+      </dl>
+    </div>
+  </section>
+  <iframe id="report" title="報告內容" hidden></iframe>
+  <div id="dragcover" hidden><p>放開以開啟報告</p></div>
+</main>
+
+<footer class="status" data-needs-doc>
+  <ol id="crumbs" aria-label="目前選取"></ol>
+  <span id="mode" class="mode"></span>
+  <span class="hints"><kbd>↑</kbd> 選上層　<kbd>Esc</kbd> 取消選取　<kbd>Shift</kbd>+<kbd>Enter</kbd> 換行</span>
+</footer>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script>window.__HED_SAMPLE__ = "<!DOCTYPE html>\n<html lang=\"zh-Hant\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Q3 產品營運報告｜Lumen Notes<\/title>\n<script src=\"https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js\"><\/script>\n<style>\n  :root { --ink:#1d2433; --muted:#5b6475; --line:#e3e7ee; --accent:#3a5bd9; --bg:#f6f7fb; }\n  * { box-sizing: border-box; }\n  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.75 \"PingFang TC\",\"Noto Sans TC\",system-ui,sans-serif; }\n  main { max-width: 920px; margin: 40px auto; background:#fff; padding:56px 64px; border-radius:16px; box-shadow:0 2px 24px rgba(20,30,60,.06); }\n  header .eyebrow { color:var(--accent); font-weight:600; letter-spacing:.08em; font-size:13px; }\n  h1 { font-size:34px; margin:6px 0 4px; line-height:1.3; }\n  .meta { color:var(--muted); font-size:14px; }\n  h2 { font-size:22px; margin:44px 0 12px; padding-top:8px; border-top:1px solid var(--line); }\n  table { width:100%; border-collapse:collapse; font-size:15px; }\n  th, td { padding:10px 12px; border-bottom:1px solid var(--line); text-align:left; }\n  th { background:#f1f3f9; font-weight:600; }\n  td.num { text-align:right; font-variant-numeric: tabular-nums; }\n  .up { color:#1a8a5a; } .down { color:#c2412d; }\n  figure { margin:20px 0; padding:20px; border:1px solid var(--line); border-radius:12px; }\n  figcaption { color:var(--muted); font-size:14px; margin-top:10px; }\n  .callout { background:#eef2ff; border-left:4px solid var(--accent); padding:14px 18px; border-radius:8px; }\n  pre.mermaid { background:none; text-align:center; }\n<\/style>\n<\/head>\n<body>\n<main>\n  <header>\n    <div class=\"eyebrow\">AI 生成報告 · 產品營運<\/div>\n    <h1>Lumen Notes 2026 Q3 產品營運報告<\/h1>\n    <p class=\"meta\">資料期間：2026/07/01 – 2026/09/30　·　報告產出時間：<span id=\"updated\"><\/span><\/p>\n  <\/header>\n\n  <section id=\"summary\">\n    <h2>一、摘要<\/h2>\n    <p id=\"intro\">本季 Lumen Notes 月活躍用戶突破 <strong>48 萬<\/strong>，較上季成長 18%，主要動能來自 AI 摘要功能上線與教育市場推廣。付費轉換率維持在 6.2%，但企業方案的試用轉正式比例低於預期，需在 Q4 優先改善。<\/p>\n    <p class=\"callout\">重點建議：將企業試用期由 14 天延長至 30 天，並在第 7 天主動安排導入顧問聯繫。<\/p>\n  <\/section>\n\n  <section id=\"kpi\">\n    <h2>二、關鍵指標<\/h2>\n    <table>\n      <thead><tr><th>指標<\/th><th>Q2<\/th><th>Q3<\/th><th>變化<\/th><\/tr><\/thead>\n      <tbody>\n        <tr><td>月活躍用戶（MAU）<\/td><td class=\"num\">40.7 萬<\/td><td class=\"num\">48.0 萬<\/td><td class=\"num up\">+18%<\/td><\/tr>\n        <tr><td>付費轉換率<\/td><td class=\"num\">6.0%<\/td><td class=\"num\">6.2%<\/td><td class=\"num up\">+0.2pt<\/td><\/tr>\n        <tr><td>企業試用轉正式<\/td><td class=\"num\">31%<\/td><td class=\"num\">24%<\/td><td class=\"num down\">-7pt<\/td><\/tr>\n        <tr><td>每月流失率<\/td><td class=\"num\">3.4%<\/td><td class=\"num\">3.1%<\/td><td class=\"num up\">-0.3pt<\/td><\/tr>\n        <tr><td>NPS<\/td><td class=\"num\">41<\/td><td class=\"num\">46<\/td><td class=\"num up\">+5<\/td><\/tr>\n      <\/tbody>\n    <\/table>\n  <\/section>\n\n  <section id=\"growth\">\n    <h2>三、用戶成長趨勢<\/h2>\n    <figure id=\"chart\">\n      <canvas id=\"mauChart\" height=\"120\"><\/canvas>\n      <figcaption>圖 1：2026 年 1–9 月月活躍用戶（萬人）。7 月 AI 摘要上線後成長斜率明顯提升。<\/figcaption>\n    <\/figure>\n    <p>成長主要集中在學生族群（佔新增用戶 57%），其中台灣與日本市場貢獻最多。值得注意的是，8 月中旬伺服器延遲事件造成單週新增下滑約 9%，事件排除後即恢復。<\/p>\n  <\/section>\n\n  <section id=\"funnel\">\n    <h2>四、企業方案導入流程<\/h2>\n    <figure id=\"flow\">\n      <pre class=\"mermaid\">\nflowchart LR\n  A[企業試用申請] --> B[開通試用帳號]\n  B --> C{第 7 天活躍度}\n  C -- 高 --> D[業務跟進報價]\n  C -- 低 --> E[導入顧問聯繫]\n  E --> D\n  D --> F[簽約轉正式]\n      <\/pre>\n      <figcaption>圖 2：建議的企業方案導入流程，新增「第 7 天活躍度」分流節點。<\/figcaption>\n    <\/figure>\n  <\/section>\n\n  <section id=\"next\">\n    <h2>五、Q4 行動建議<\/h2>\n    <ul>\n      <li>延長企業試用期至 30 天，並設定第 7 天自動化健康檢查。<\/li>\n      <li>AI 摘要功能開放團隊共享，作為企業方案的差異化賣點。<\/li>\n      <li>建立延遲監控告警，避免重演 8 月服務事件。<\/li>\n      <li>於日本市場試行教育機構合作方案。<\/li>\n    <\/ul>\n    <p>以上建議預估可使 Q4 企業試用轉正式比例回升至 30% 以上。<\/p>\n  <\/section>\n<\/main>\n\n<script>\n  document.getElementById('updated').textContent = new Date().toLocaleString('zh-TW', { hour12: false });\n  new Chart(document.getElementById('mauChart'), {\n    type: 'line',\n    data: {\n      labels: ['1月','2月','3月','4月','5月','6月','7月','8月','9月'],\n      datasets: [{ label: 'MAU（萬）', data: [31.2,32.8,34.5,36.1,38.4,40.7,43.9,45.1,48.0],\n        borderColor: '#3a5bd9', backgroundColor: 'rgba(58,91,217,.12)', fill: true, tension: .35, pointRadius: 4 }]\n    },\n    options: { animation: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: false } } }\n  });\n<\/script>\n<script type=\"module\">\n  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';\n  mermaid.initialize({ startOnLoad: true, theme: 'neutral' });\n<\/script>\n<\/body>\n<\/html>\n";</script>
+<script type="module">
+// ---- model.js ----
+// Source model: the report's HTML parsed WITHOUT running scripts.
+// It is the single source of truth; the rendered iframe is only a view.
+
+const ID_ATTR = 'data-hed-id';
+
+/** @typedef {{ doc: Document, doctype: string, seq: number }} Model */
+
+/** @returns {Model} */
+function parseReport(html) {
+  const m = /^\s*(<!doctype[^>]*>)/i.exec(html);
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const model = { doc, doctype: m ? m[1] : '<!DOCTYPE html>', seq: 0 };
+  for (const el of [doc.body, ...doc.body.querySelectorAll('*')]) {
+    el.setAttribute(ID_ATTR, nextId(model));
+  }
+  return model;
+}
+
+function nextId(model) {
+  model.seq += 1;
+  return String(model.seq);
+}
+
+function getSource(model, id) {
+  if (id == null) return null;
+  return model.doc.querySelector(`[${ID_ATTR}="${CSS.escape(String(id))}"]`);
+}
+
+/** Serialized source including ids — what the iframe renders. */
+function sourceForView(model) {
+  return `${model.doctype}\n${model.doc.documentElement.outerHTML}`;
+}
+
+/** Clean HTML for saving: ids stripped, charset guaranteed. */
+function exportHtml(model) {
+  const root = model.doc.documentElement.cloneNode(true);
+  for (const el of root.querySelectorAll(`[${ID_ATTR}]`)) el.removeAttribute(ID_ATTR);
+  const head = root.querySelector('head');
+  const hasCharset = head && head.querySelector('meta[charset], meta[http-equiv="content-type" i]');
+  if (head && !hasCharset) {
+    const meta = model.doc.createElement('meta');
+    meta.setAttribute('charset', 'utf-8');
+    head.prepend(meta);
+  }
+  return `${model.doctype}\n${root.outerHTML}`;
+}
+
+
+// ---- view.js ----
+// View: renders the source model inside an iframe (scripts run there) and
+// turns pointer/keyboard input into selection, in-place text edits and keys.
+// Every visual decision lives in VIEW_CSS tokens so the look can be upgraded
+// without touching behaviour.
+
+
+const GENERATED_NOTICE = '此區塊由程式產生，可刪除但無法直接編輯文字';
+
+const LABELS = {
+  h1: '標題', h2: '標題', h3: '標題', h4: '標題', h5: '標題', h6: '標題',
+  p: '段落', li: '清單項目', td: '儲存格', th: '儲存格', tr: '表格列',
+  table: '表格', thead: '表頭', tbody: '表格內容', ul: '清單', ol: '清單',
+  figure: '圖表區塊', figcaption: '圖說', img: '圖片', svg: '圖表', canvas: '圖表',
+  section: '章節', header: '頁首', footer: '頁尾', blockquote: '引言', pre: '程式區塊',
+  span: '文字', strong: '粗體', em: '斜體', a: '連結', div: '區塊', main: '主內容',
+};
+const NEVER_EDIT = new Set(['script', 'style', 'svg', 'canvas', 'table', 'thead', 'tbody', 'tfoot',
+  'tr', 'ul', 'ol', 'section', 'figure', 'body', 'main', 'pre', 'img', 'iframe', 'video']);
+const BLOCK_CHILD = 'table,canvas,svg,figure,ul,ol,p,h1,h2,h3,h4,h5,h6,div,section,img,pre,blockquote,iframe,video';
+
+const VIEW_CSS = `
+:root { --hed-accent:#3355e0; --hed-edit:#d97706; --hed-hover:rgba(51,85,224,.55); }
+.hed-hover { outline:1px dashed var(--hed-hover) !important; outline-offset:2px; }
+.hed-selected { outline:2px solid var(--hed-accent) !important; outline-offset:2px; }
+.hed-editing { outline:2px solid var(--hed-edit) !important; outline-offset:3px; cursor:text !important;
+  background-color:rgba(217,119,6,.06) !important; }
+#hed-label { position:absolute; z-index:2147483647; pointer-events:none; display:none;
+  font:600 11px/1 -apple-system,"PingFang TC",system-ui,sans-serif; letter-spacing:.02em;
+  color:#fff; background:var(--hed-accent); padding:4px 6px; border-radius:4px 4px 4px 0;
+  transform:translateY(-100%); white-space:nowrap; }
+#hed-label[data-mode="edit"] { background:var(--hed-edit); }
+`;
+
+const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+const tagOf = (el) => el.tagName.toLowerCase();
+const labelOf = (tag) => LABELS[tag] || tag;
+
+/**
+ * @param {HTMLIFrameElement} iframe
+ * @param {import('./model.js').Model} model
+ * @param {{onSelect?:Function,onEdit?:Function,onNotice?:Function,onKey?:Function}} cb
+ */
+function mountView(iframe, model, cb = {}) {
+  // Attach as soon as the new srcdoc document exists — NOT on `load`, which
+  // waits for the report's CDN scripts and would ignore early clicks.
+  const previous = iframe.contentDocument;
+  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
+  iframe.srcdoc = sourceForView(model);
+  return new Promise((resolve) => {
+    const poll = () => {
+      const doc = iframe.contentDocument;
+      if (doc && doc !== previous && doc.URL === 'about:srcdoc' && doc.documentElement) {
+        resolve(attach(iframe, model, cb));
+      } else {
+        setTimeout(poll, 4);
+      }
+    };
+    poll();
+  });
+}
+
+function attach(iframe, model, cb) {
+  const doc = iframe.contentDocument;
+  const win = iframe.contentWindow;
+  const style = doc.createElement('style');
+  style.id = 'hed-style';
+  style.textContent = VIEW_CSS;
+  (doc.head || doc.documentElement).appendChild(style);
+  const tag = doc.createElement('div');
+  tag.id = 'hed-label';
+  doc.documentElement.appendChild(tag);
+
+  let hovered = null;
+  let selected = null;
+  let editing = null; // { el, id, before }
+
+  const resolveTarget = (node) => {
+    let el = node && node.nodeType === 1 ? node : node?.parentElement;
+    if (!el || el === tag) return null;
+    const found = el.closest(`[${ID_ATTR}]`);
+    if (!found || found === doc.body) return null;
+    return { el: found, generated: found !== el && !el.hasAttribute(ID_ATTR) && isGenerated(el, found) };
+  };
+  // A node inside an id'd element is "generated" when it has no id itself and
+  // any element between it and the id'd ancestor lacks one too.
+  const isGenerated = (el, found) => {
+    for (let n = el; n && n !== found; n = n.parentElement) if (!n.hasAttribute(ID_ATTR)) return true;
+    return false;
+  };
+
+  const isEditable = (el) => {
+    const t = tagOf(el);
+    if (NEVER_EDIT.has(t) || el.querySelector(BLOCK_CHILD)) return false;
+    const src = getSource(model, el.getAttribute(ID_ATTR));
+    if (!src) return false;
+    const text = norm(el.textContent);
+    return text !== '' && text === norm(src.textContent);
+  };
+
+  const pathOf = (el) => {
+    const out = [];
+    for (let n = el; n && n !== doc.documentElement; n = n.parentElement) out.unshift(tagOf(n));
+    return out;
+  };
+  const infoOf = (el) => ({
+    id: el.getAttribute(ID_ATTR), tag: tagOf(el), label: labelOf(tagOf(el)),
+    editable: isEditable(el), path: pathOf(el),
+  });
+
+  const placeLabel = (el, mode) => {
+    if (!el || !el.isConnected) { tag.style.display = 'none'; return; }
+    const r = el.getBoundingClientRect();
+    tag.textContent = mode === 'edit' ? `編輯中・${labelOf(tagOf(el))}` : labelOf(tagOf(el));
+    tag.dataset.mode = mode;
+    tag.style.left = `${r.left + win.scrollX - 2}px`;
+    tag.style.top = `${r.top + win.scrollY - 3}px`;
+    tag.style.display = 'block';
+  };
+  const refreshLabel = () => {
+    if (editing) placeLabel(editing.el, 'edit');
+    else if (hovered) placeLabel(hovered, 'hover');
+    else if (selected) placeLabel(selected, 'select');
+    else placeLabel(null);
+  };
+
+  const setHover = (el) => {
+    if (hovered === el) return;
+    hovered?.classList.remove('hed-hover');
+    hovered = el;
+    if (el && el !== selected && !editing) el.classList.add('hed-hover');
+    refreshLabel();
+  };
+
+  const selectEl = (el) => {
+    if (editing && editing.el !== el) commit();
+    selected?.classList.remove('hed-selected');
+    selected = el && el.isConnected ? el : null;
+    if (selected) { selected.classList.remove('hed-hover'); selected.classList.add('hed-selected'); }
+    refreshLabel();
+    cb.onSelect?.(selected ? infoOf(selected) : null);
+  };
+
+  const startEdit = (el) => {
+    if (editing?.el === el) return;
+    if (editing) commit();
+    if (selected !== el) selectEl(el);
+    editing = { el, id: el.getAttribute(ID_ATTR), before: el.innerHTML, clean: cleanHtml(el) };
+    el.setAttribute('contenteditable', 'true');
+    el.classList.add('hed-editing');
+    el.focus();
+    refreshLabel();
+    cb.onEditState?.(true);
+  };
+
+  const finish = () => {
+    const e = editing;
+    editing = null;
+    e.el.removeAttribute('contenteditable');
+    e.el.classList.remove('hed-editing');
+    refreshLabel();
+    cb.onEditState?.(false);
+    return e;
+  };
+
+  function commit() {
+    if (!editing) return;
+    const e = finish();
+    const after = cleanHtml(e.el);
+    if (after === e.clean) return;
+    const src = getSource(model, e.id);
+    const before = src.innerHTML;
+    src.innerHTML = after;
+    cb.onEdit?.({ type: 'edit', id: e.id, before, after });
+  }
+  function cancel() {
+    if (!editing) return;
+    const e = finish();
+    e.el.innerHTML = e.before;
+  }
+
+  // ---- input wiring (capture phase so report scripts cannot swallow it) ----
+  doc.addEventListener('mouseover', (ev) => {
+    const t = resolveTarget(ev.target);
+    setHover(t ? t.el : null);
+  }, true);
+  doc.addEventListener('mouseleave', () => setHover(null), true);
+  doc.documentElement.addEventListener('mouseleave', () => setHover(null));
+
+  doc.addEventListener('click', (ev) => {
+    if (editing && editing.el.contains(ev.target)) return; // caret placement
+    if (ev.target.closest?.('a')) ev.preventDefault();
+    const t = resolveTarget(ev.target);
+    if (!t) { selectEl(null); return; }
+    if (t.el === selected && !t.generated && ev.detail === 1 && isEditable(t.el)) { startEdit(t.el); return; }
+    selectEl(t.el);
+  }, true);
+
+  doc.addEventListener('dblclick', (ev) => {
+    if (editing && editing.el.contains(ev.target)) return;
+    const t = resolveTarget(ev.target);
+    if (!t) return;
+    if (!t.generated && isEditable(t.el)) { startEdit(t.el); return; }
+    selectEl(t.el);
+    cb.onNotice?.(GENERATED_NOTICE);
+  }, true);
+
+  doc.addEventListener('keydown', (ev) => {
+    if (editing) {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
+        ev.preventDefault(); commit(); return;
+      }
+      if (ev.key === 'Escape' && !ev.isComposing) { ev.preventDefault(); cancel(); return; }
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); commit(); cb.onKey?.(ev); }
+      return; // all other keys edit text
+    }
+    cb.onKey?.(ev);
+  }, true);
+
+  doc.addEventListener('paste', (ev) => {
+    if (!editing) return;
+    ev.preventDefault();
+    const text = ev.clipboardData?.getData('text/plain') ?? '';
+    doc.execCommand('insertText', false, text);
+  }, true);
+
+  doc.addEventListener('focusout', (ev) => {
+    if (editing && ev.target === editing.el) commit();
+  }, true);
+
+  win.addEventListener('scroll', refreshLabel, { passive: true });
+  win.addEventListener('resize', refreshLabel);
+
+  return {
+    doc,
+    select(id) { selectEl(id == null ? null : doc.querySelector(`[${ID_ATTR}="${CSS.escape(String(id))}"]`)); },
+    selectedId: () => selected?.getAttribute(ID_ATTR) ?? null,
+    selectParent() {
+      const p = selected?.parentElement?.closest(`[${ID_ATTR}]`);
+      if (p && p !== doc.body) selectEl(p);
+    },
+    liveById: (id) => doc.querySelector(`[${ID_ATTR}="${CSS.escape(String(id))}"]`),
+    isEditing: () => !!editing,
+    commit,
+    clearHover: () => setHover(null),
+    destroy() { tag.remove(); style.remove(); },
+  };
+}
+
+/** innerHTML of a live element with every editor trace removed. */
+function cleanHtml(el) {
+  const c = el.cloneNode(true);
+  for (const n of [c, ...c.querySelectorAll('*')]) {
+    n.removeAttribute('contenteditable');
+    if (n.classList?.length) {
+      [...n.classList].filter((k) => k.startsWith('hed-')).forEach((k) => n.classList.remove(k));
+      if (!n.classList.length) n.removeAttribute('class');
+    }
+  }
+  return c.innerHTML;
+}
+
+// ---- history.js ----
+// Delete + undo/redo. Every operation is applied to BOTH the source model and
+// the live view. Deleted nodes are kept detached (not re-parsed) so that a
+// restored chart/diagram comes back already rendered.
+
+
+const detached = new WeakMap(); // op -> { src, live, srcNext, liveNext, srcParent, liveParent }
+
+/** @returns {{type:'delete', id:string, parentId:string, nextSiblingId:string|null, html:string}} */
+function deleteElement(model, view, id) {
+  const src = getSource(model, id);
+  if (!src) throw new Error(`no element ${id}`);
+  if (src === model.doc.body || src === model.doc.documentElement) throw new Error('cannot delete body');
+  const live = view.liveById(id);
+  const op = {
+    type: 'delete', id,
+    parentId: src.parentElement.getAttribute(ID_ATTR),
+    nextSiblingId: src.nextElementSibling?.getAttribute(ID_ATTR) ?? null,
+    html: src.outerHTML,
+  };
+  detached.set(op, {
+    src, srcParent: src.parentNode, srcNext: src.nextSibling,
+    live, liveParent: live?.parentNode, liveNext: live?.nextSibling,
+  });
+  if (view.selectedId?.() === id) view.select(null);
+  view.clearHover?.();
+  src.remove();
+  live?.remove();
+  return op;
+}
+
+function reinsert(node, parent, next) {
+  if (!node || !parent) return;
+  if (next && next.parentNode === parent) parent.insertBefore(node, next);
+  else parent.appendChild(node);
+}
+
+function applyOp(model, view, op, direction) {
+  if (op.type === 'edit') {
+    const html = direction === 'undo' ? op.before : op.after;
+    const src = getSource(model, op.id);
+    const live = view.liveById(op.id);
+    if (src) src.innerHTML = html;
+    if (live) live.innerHTML = html;
+    return;
+  }
+  if (op.type === 'delete') {
+    const d = detached.get(op);
+    if (direction === 'undo') {
+      reinsert(d.src, d.srcParent, d.srcNext);
+      reinsert(d.live, d.liveParent, d.liveNext);
+    } else {
+      if (view.selectedId?.() === op.id) view.select(null);
+      d.src.remove();
+      d.live?.remove();
+    }
+  }
+}
+
+function createHistory(model, view) {
+  const stack = [];
+  let pos = 0; // number of applied ops
+  let savedPos = 0;
+  return {
+    push(op) {
+      stack.length = pos;
+      if (savedPos > pos) savedPos = -1; // saved state is no longer reachable
+      stack.push(op);
+      pos += 1;
+    },
+    undo() {
+      if (pos === 0) return false;
+      pos -= 1;
+      applyOp(model, view, stack[pos], 'undo');
+      return true;
+    },
+    redo() {
+      if (pos === stack.length) return false;
+      applyOp(model, view, stack[pos], 'redo');
+      pos += 1;
+      return true;
+    },
+    canUndo: () => pos > 0,
+    canRedo: () => pos < stack.length,
+    dirty: () => pos !== savedPos,
+    markSaved() { savedPos = pos; },
+    /** id touched by the op that the next undo would revert (for re-selecting). */
+    peek: () => stack[pos - 1] ?? null,
+  };
+}
+
+// ---- io.js ----
+// File in/out. Chromium: File System Access API (open + overwrite in place).
+// Everywhere else (or when forced for tests): <input type=file> + download.
+
+const HTML_TYPES = [{ description: 'HTML 報告', accept: { 'text/html': ['.html', '.htm'] } }];
+const NOT_HTML = '請選擇 .html 檔案';
+const isHtmlName = (name) => /\.html?$/i.test(name || '');
+const forceDownload = () => !!window.__HED_FORCE_DOWNLOAD;
+
+async function fromFile(file, handle) {
+  if (!file || !isHtmlName(file.name)) throw new Error(NOT_HTML);
+  return { name: file.name, text: await file.text(), handle: handle ?? null };
+}
+
+/** @returns {Promise<{name:string,text:string,handle:any}|null>} null when cancelled */
+async function openViaPicker() {
+  if (window.showOpenFilePicker && !forceDownload()) {
+    try {
+      const [handle] = await window.showOpenFilePicker({ types: HTML_TYPES });
+      return fromFile(await handle.getFile(), handle);
+    } catch (e) {
+      if (e.name === 'AbortError') return null;
+      if (e.message === NOT_HTML) throw e;
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.html,.htm,text/html' });
+    input.addEventListener('change', () => fromFile(input.files[0], null).then(resolve, reject));
+    input.addEventListener('cancel', () => resolve(null));
+    input.click();
+  });
+}
+
+/** Must be called synchronously inside the drop handler (handles expire after it). */
+function readDropped(dataTransfer) {
+  const item = [...(dataTransfer?.items || [])].find((i) => i.kind === 'file');
+  if (!item) return Promise.reject(new Error(NOT_HTML));
+  const handlePromise = item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
+  const file = item.getAsFile();
+  return handlePromise.then((h) => fromFile(file, h && h.kind === 'file' ? h : null));
+}
+
+function download(text, name) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/html;charset=utf-8' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function writeTo(handle, text) {
+  if (handle.queryPermission && (await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+    if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('沒有寫入權限');
+  }
+  const w = await handle.createWritable();
+  await w.write(new Blob([text], { type: 'text/html;charset=utf-8' }));
+  await w.close();
+}
+
+/** @returns {Promise<'overwritten'|'downloaded'>} */
+async function save(text, { name, handle }) {
+  if (handle?.createWritable && !forceDownload()) {
+    await writeTo(handle, text);
+    return 'overwritten';
+  }
+  download(text, name);
+  return 'downloaded';
+}
+
+const editedName = (name) => name.replace(/(\.html?)?$/i, (ext) => `-edited${ext || '.html'}`);
+
+/** @returns {Promise<{status:'saved'|'downloaded', name:string, handle:any}|null>} */
+async function saveAs(text, name) {
+  const suggested = editedName(name);
+  if (window.showSaveFilePicker && !forceDownload()) {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: suggested, types: HTML_TYPES });
+      await writeTo(handle, text);
+      return { status: 'saved', name: handle.name, handle };
+    } catch (e) {
+      if (e.name === 'AbortError') return null;
+      throw e;
+    }
+  }
+  download(text, suggested);
+  return { status: 'downloaded', name: suggested, handle: null };
+}
+
+// ---- app.js ----
+// App shell: wires toolbar, status bar, file IO and keyboard to model/view/history.
+
+
+
+
+
+const $ = (id) => document.getElementById(id);
+const app = { model: null, view: null, history: null, file: null, selection: null, editing: false };
+
+// ---------- feedback ----------
+let toastTimer;
+function toast(message, kind = 'info') {
+  const t = $('toast');
+  t.textContent = message;
+  t.dataset.kind = kind;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), kind === 'error' ? 4500 : 2800);
+}
+
+function refresh() {
+  const h = app.history;
+  const dirty = !!h?.dirty();
+  $('btn-undo').disabled = !h?.canUndo();
+  $('btn-redo').disabled = !h?.canRedo();
+  $('btn-delete').disabled = !app.selection;
+  $('btn-save').disabled = !app.model;
+  $('btn-saveas').disabled = !app.model;
+  $('dirty').hidden = !dirty;
+  $('filename').textContent = app.file ? app.file.name : '尚未開啟報告';
+  document.title = app.file ? `${dirty ? '● ' : ''}${app.file.name} — HTML Report Editor` : 'HTML Report Editor';
+
+  const crumbs = $('crumbs');
+  const mode = $('mode');
+  const sel = app.selection;
+  const items = sel ? sel.path.slice(1).map(labelOf) : ['點選報告中的任何文字或區塊'];
+  crumbs.replaceChildren(...items.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+  const kind = app.editing ? 'editing' : sel ? (sel.editable ? 'editable' : 'locked') : '';
+  mode.textContent = { editing: '編輯中：Enter 完成，Esc 取消', editable: '雙擊即可改字', locked: '可刪除・不可改字', '': '' }[kind];
+  mode.dataset.kind = kind;
+}
+
+// ---------- document lifecycle ----------
+async function loadReport(file) {
+  if (!file) return;
+  if (app.history?.dirty() && !window.confirm('目前的修改尚未儲存，確定要開啟其他報告？')) return;
+  app.model = parseReport(file.text);
+  app.file = { name: file.name, handle: file.handle ?? null };
+  app.selection = null;
+  document.body.classList.add('has-doc');
+  $('empty').hidden = true;
+  const iframe = $('report');
+  iframe.hidden = false;
+  app.view = await mountView(iframe, app.model, {
+    onSelect: (info) => { app.selection = info; refresh(); },
+    onEdit: (op) => { app.history.push(op); refresh(); },
+    onNotice: (msg) => toast(msg),
+    onEditState: (on) => { app.editing = on; refresh(); },
+    onKey: handleKey,
+  });
+  app.history = createHistory(app.model, app.view);
+  iframe.contentDocument.addEventListener('dragenter', showDragCover, true);
+  refresh();
+  toast(`已開啟 ${file.name}`);
+}
+
+async function loadSample() {
+  const text = typeof window.__HED_SAMPLE__ === 'string'
+    ? window.__HED_SAMPLE__
+    : await (await fetch('../samples/ai-report.html')).text();
+  await loadReport({ name: 'ai-report.html', text, handle: null });
+}
+
+const fail = (e) => toast(e.message || String(e), 'error');
+const openFile = () => openViaPicker().then(loadReport).catch(fail);
+
+// ---------- actions ----------
+function undo() {
+  if (!app.history) return;
+  app.view.commit();
+  const op = app.history.peek();
+  if (app.history.undo()) app.view.select(op?.id ?? null);
+  refresh();
+}
+function redo() {
+  if (!app.history) return;
+  app.view.commit();
+  if (app.history.redo()) {
+    const op = app.history.peek();
+    app.view.select(op?.type === 'edit' ? op.id : null);
+  }
+  refresh();
+}
+function removeSelection() {
+  if (!app.selection) return;
+  app.view.commit();
+  const { id, label } = app.selection;
+  try {
+    app.history.push(deleteElement(app.model, app.view, id));
+    toast(`已刪除${label}，按 ⌘Z 可復原`);
+  } catch (e) { fail(e); }
+  refresh();
+}
+async function saveReport() {
+  if (!app.model) return;
+  app.view.commit();
+  try {
+    const result = await save(exportHtml(app.model), app.file);
+    app.history.markSaved();
+    toast(result === 'overwritten' ? `已儲存到 ${app.file.name}` : `已下載 ${app.file.name}`, 'ok');
+  } catch (e) { toast(`儲存失敗：${e.message}`, 'error'); }
+  refresh();
+}
+async function saveReportAs() {
+  if (!app.model) return;
+  app.view.commit();
+  try {
+    const r = await saveAs(exportHtml(app.model), app.file.name);
+    if (!r) return;
+    if (r.handle) app.file = { name: r.name, handle: r.handle };
+    app.history.markSaved();
+    toast(r.status === 'saved' ? `已另存為 ${r.name}` : `已下載 ${r.name}`, 'ok');
+  } catch (e) { toast(`儲存失敗：${e.message}`, 'error'); }
+  refresh();
+}
+
+// ---------- keyboard (from the editor page and from inside the report) ----------
+function handleKey(ev) {
+  if (!app.model) return;
+  const mod = ev.metaKey || ev.ctrlKey;
+  const key = ev.key.toLowerCase();
+  if (mod && key === 'z') { ev.preventDefault(); (ev.shiftKey ? redo : undo)(); return; }
+  if (mod && key === 'y') { ev.preventDefault(); redo(); return; }
+  if (mod && key === 's') { ev.preventDefault(); (ev.shiftKey ? saveReportAs : saveReport)(); return; }
+  if (mod || ev.altKey) return;
+  if ((key === 'delete' || key === 'backspace') && app.selection) { ev.preventDefault(); removeSelection(); return; }
+  if (key === 'arrowup' && app.selection) { ev.preventDefault(); app.view.selectParent(); return; }
+  if (key === 'escape') app.view.select(null);
+}
+window.addEventListener('keydown', handleKey);
+
+// ---------- drag & drop ----------
+function showDragCover(ev) {
+  if ([...(ev.dataTransfer?.types || [])].includes('Files')) $('dragcover').hidden = false;
+}
+window.addEventListener('dragenter', showDragCover);
+window.addEventListener('dragover', (ev) => ev.preventDefault());
+$('dragcover').addEventListener('dragleave', () => { $('dragcover').hidden = true; });
+window.addEventListener('drop', (ev) => {
+  ev.preventDefault();
+  $('dragcover').hidden = true;
+  readDropped(ev.dataTransfer).then(loadReport).catch(fail);
+});
+
+// ---------- buttons ----------
+$('btn-open').addEventListener('click', openFile);
+$('btn-open-empty').addEventListener('click', openFile);
+$('btn-sample').addEventListener('click', () => loadSample().catch(fail));
+$('btn-undo').addEventListener('click', undo);
+$('btn-redo').addEventListener('click', redo);
+$('btn-delete').addEventListener('click', removeSelection);
+$('btn-save').addEventListener('click', saveReport);
+$('btn-saveas').addEventListener('click', saveReportAs);
+
+window.addEventListener('beforeunload', (ev) => {
+  if (app.history?.dirty()) { ev.preventDefault(); ev.returnValue = ''; }
+});
+
+// Test/automation hook (read-only view of the current state).
+window.__hed = {
+  get model() { return app.model; },
+  get history() { return app.history; },
+  get view() { return app.view; },
+  exportHtml: () => (app.model ? exportHtml(app.model) : ''),
+};
+
+refresh();
+</script>
+</body>
+</html>
