@@ -2,6 +2,10 @@
 
 直接在 AI 生成的 HTML 報告上改字、刪段落，存回一份乾淨的 HTML，圖表和流程圖照常運作。
 
+https://github.com/user-attachments/assets/deb9dcc0-f40a-492d-92ca-3efbf0680685
+
+> 🔊 示範影片含旁白，請開啟聲音。影片檔也收在 [demo/html-report-editor-demo.mp4](demo/html-report-editor-demo.mp4)。
+
 ## 使用
 
 1. 用 Chrome 或 Edge 開啟 `editor.html`（雙擊即可，不需要安裝）。
