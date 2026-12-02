@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
+try { process.loadEnvFile(path.join(here, '.env')); } catch { /* env may come from the shell */ }
 const out = path.join(here, 'audio/vo');
 const { voice, segments } = JSON.parse(readFileSync(path.join(here, 'narration.json'), 'utf8'));
 const provider = process.argv[2] || 'say';

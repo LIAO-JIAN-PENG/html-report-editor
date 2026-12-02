@@ -4,3 +4,4 @@ playwright-report/
 .superpowers/
 demo/raw/
 demo/audio/
+demo/.env
