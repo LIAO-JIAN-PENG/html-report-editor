@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q3 產品營運報告｜Lumen Notes</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  :root { --ink:#1d2433; --muted:#5b6475; --line:#e3e7ee; --accent:#3a5bd9; --bg:#f6f7fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.75 "PingFang TC","Noto Sans TC",system-ui,sans-serif; }
+  main { max-width: 920px; margin: 40px auto; background:#fff; padding:56px 64px; border-radius:16px; box-shadow:0 2px 24px rgba(20,30,60,.06); }
+  header .eyebrow { color:var(--accent); font-weight:600; letter-spacing:.08em; font-size:13px; }
+  h1 { font-size:34px; margin:6px 0 4px; line-height:1.3; }
+  .meta { color:var(--muted); font-size:14px; }
+  h2 { font-size:22px; margin:44px 0 12px; padding-top:8px; border-top:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { padding:10px 12px; border-bottom:1px solid var(--line); text-align:left; }
+  th { background:#f1f3f9; font-weight:600; }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .up { color:#1a8a5a; } .down { color:#c2412d; }
+  figure { margin:20px 0; padding:20px; border:1px solid var(--line); border-radius:12px; }
+  figcaption { color:var(--muted); font-size:14px; margin-top:10px; }
+  .callout { background:#eef2ff; border-left:4px solid var(--accent); padding:14px 18px; border-radius:8px; }
+  pre.mermaid { background:none; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">AI 生成報告 · 產品營運</div>
+    <h1>Lumen Notes 2026 Q3 產品營運報告</h1>
+    <p class="meta">資料期間：2026/07/01 – 2026/09/30　·　報告產出時間：<span id="updated"></span></p>
+  </header>
+
+  <section id="summary">
+    <h2>一、摘要</h2>
+    <p id="intro">本季 Lumen Notes 月活躍用戶突破 <strong>48 萬</strong>，較上季成長 18%，主要動能來自 AI 摘要功能上線與教育市場推廣。付費轉換率維持在 6.2%，但企業方案的試用轉正式比例低於預期，需在 Q4 優先改善。</p>
+    <p class="callout">重點建議：將企業試用期由 14 天延長至 30 天，並在第 7 天主動安排導入顧問聯繫。</p>
+  </section>
+
+  <section id="kpi">
+    <h2>二、關鍵指標</h2>
+    <table>
+      <thead><tr><th>指標</th><th>Q2</th><th>Q3</th><th>變化</th></tr></thead>
+      <tbody>
+        <tr><td>月活躍用戶（MAU）</td><td class="num">40.7 萬</td><td class="num">48.0 萬</td><td class="num up">+18%</td></tr>
+        <tr><td>付費轉換率</td><td class="num">6.0%</td><td class="num">6.2%</td><td class="num up">+0.2pt</td></tr>
+        <tr><td>企業試用轉正式</td><td class="num">31%</td><td class="num">24%</td><td class="num down">-7pt</td></tr>
+        <tr><td>每月流失率</td><td class="num">3.4%</td><td class="num">3.1%</td><td class="num up">-0.3pt</td></tr>
+        <tr><td>NPS</td><td class="num">41</td><td class="num">46</td><td class="num up">+5</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="growth">
+    <h2>三、用戶成長趨勢</h2>
+    <figure id="chart">
+      <canvas id="mauChart" height="120"></canvas>
+      <figcaption>圖 1：2026 年 1–9 月月活躍用戶（萬人）。7 月 AI 摘要上線後成長斜率明顯提升。</figcaption>
+    </figure>
+    <p>成長主要集中在學生族群（佔新增用戶 57%），其中台灣與日本市場貢獻最多。值得注意的是，8 月中旬伺服器延遲事件造成單週新增下滑約 9%，事件排除後即恢復。</p>
+  </section>
+
+  <section id="funnel">
+    <h2>四、企業方案導入流程</h2>
+    <figure id="flow">
+      <pre class="mermaid">
+flowchart LR
+  A[企業試用申請] --> B[開通試用帳號]
+  B --> C{第 7 天活躍度}
+  C -- 高 --> D[業務跟進報價]
+  C -- 低 --> E[導入顧問聯繫]
+  E --> D
+  D --> F[簽約轉正式]
+      </pre>
+      <figcaption>圖 2：建議的企業方案導入流程，新增「第 7 天活躍度」分流節點。</figcaption>
+    </figure>
+  </section>
+
+  <section id="next">
+    <h2>五、Q4 行動建議</h2>
+    <ul>
+      <li>延長企業試用期至 30 天，並設定第 7 天自動化健康檢查。</li>
+      <li>AI 摘要功能開放團隊共享，作為企業方案的差異化賣點。</li>
+      <li>建立延遲監控告警，避免重演 8 月服務事件。</li>
+      <li>於日本市場試行教育機構合作方案。</li>
+    </ul>
+    <p>以上建議預估可使 Q4 企業試用轉正式比例回升至 30% 以上。</p>
+  </section>
+</main>
+
+<script>
+  document.getElementById('updated').textContent = new Date().toLocaleString('zh-TW', { hour12: false });
+  new Chart(document.getElementById('mauChart'), {
+    type: 'line',
+    data: {
+      labels: ['1月','2月','3月','4月','5月','6月','7月','8月','9月'],
+      datasets: [{ label: 'MAU（萬）', data: [31.2,32.8,34.5,36.1,38.4,40.7,43.9,45.1,48.0],
+        borderColor: '#3a5bd9', backgroundColor: 'rgba(58,91,217,.12)', fill: true, tension: .35, pointRadius: 4 }]
+    },
+    options: { animation: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: false } } }
+  });
+</script>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true, theme: 'neutral' });
+</script>
+</body>
+</html>
