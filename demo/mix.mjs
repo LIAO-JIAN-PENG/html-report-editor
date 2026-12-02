@@ -71,7 +71,7 @@ const b = add(bgmFile, true);
 
 graph.push(`${vo.join('')}amix=inputs=${vo.length}:normalize=0,highpass=f=80,acompressor=threshold=0.12:ratio=3:attack=5:release=120,asplit=2[vo][vokey]`);
 graph.push(`${fx.join('')}amix=inputs=${fx.length}:normalize=0[fx]`);
-graph.push(`[${b}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${total},volume=0.55,afade=t=in:d=1.5,afade=t=out:st=${(total - 3).toFixed(2)}:d=3[bgmraw]`);
+graph.push(`[${b}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${total},volume=0.3,afade=t=in:d=1.5,afade=t=out:st=${(total - 3).toFixed(2)}:d=3[bgmraw]`);
 graph.push('[bgmraw][vokey]sidechaincompress=threshold=0.015:ratio=10:attack=15:release=450:makeup=1[bgm]');
 graph.push(`[vo][fx][bgm]amix=inputs=3:normalize=0,atrim=0:${total},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[mix]`);
 

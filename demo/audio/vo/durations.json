@@ -1,15 +1,15 @@
 {
-  "provider": "say",
+  "provider": "elevenlabs",
   "durations": {
-    "hook": 7538,
-    "open": 5838,
-    "title": 2650,
-    "caption": 2931,
-    "table": 2576,
-    "para": 3788,
-    "chart": 4234,
-    "undo": 4879,
-    "save": 4679,
-    "outro": 6560
+    "hook": 8337,
+    "open": 6087,
+    "title": 2526,
+    "caption": 3807,
+    "table": 2981,
+    "para": 3952,
+    "chart": 4825,
+    "undo": 5263,
+    "save": 4817,
+    "outro": 6305
   }
 }

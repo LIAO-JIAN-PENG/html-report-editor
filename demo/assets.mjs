@@ -13,12 +13,18 @@ const A = (...p) => path.join(here, 'audio', ...p);
 mkdirSync(A('sfx'), { recursive: true });
 const force = process.argv.includes('--force');
 
-async function call(endpoint, body) {
+async function call(endpoint, body, attempt = 1) {
   const res = await fetch(`https://api.elevenlabs.io${endpoint}`, {
     method: 'POST',
     headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify(body),
   });
+  if ((res.status === 429 || res.status >= 500) && attempt < 6) {
+    const wait = 5000 * 2 ** (attempt - 1); // 5s, 10s, 20s, 40s, 80s
+    console.log(`  ${endpoint} ${res.status}, retrying in ${wait / 1000}s …`);
+    await new Promise((r) => setTimeout(r, wait));
+    return call(endpoint, body, attempt + 1);
+  }
   if (!res.ok) throw new Error(`ElevenLabs ${endpoint} ${res.status}: ${await res.text()}`);
   return Buffer.from(await res.arrayBuffer());
 }

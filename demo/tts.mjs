@@ -44,7 +44,7 @@ const providers = {
     const key = process.env.ELEVENLABS_API_KEY;
     const id = process.env.ELEVENLABS_VOICE_ID || voice.elevenlabs;
     if (!key || !id) throw new Error('Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID');
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${id}?output_format=mp3_44100_192`, {
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${id}?output_format=mp3_44100_128`, {
       method: 'POST',
       headers: { 'xi-api-key': key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2', language_code: 'zh',
