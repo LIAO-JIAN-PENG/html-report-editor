@@ -1,38 +1,73 @@
-// Delete + undo/redo. Every operation is applied to BOTH the source model and
-// the live view. Deleted nodes are kept detached (not re-parsed) so that a
-// restored chart/diagram comes back already rendered.
+// Delete + undo/redo, applied to BOTH the source model and the live view.
+//
+// History is linear, so when an op is replayed its parent is in exactly the
+// state it was in when the op was recorded. Deletes therefore snapshot the
+// parent's source innerHTML before/after and replay by id — never by a stored
+// node reference, which goes stale as soon as an edit re-parses the parent.
+// In the live view a parent that holds rendered output (canvas/svg/script
+// text) must not be re-parsed, so there the detached rendered node is
+// re-inserted next to its recorded sibling instead.
 
 import { getSource, ID_ATTR } from './model.js';
 
-const detached = new WeakMap(); // op -> { src, live, srcNext, liveNext, srcParent, liveParent }
+const RENDERED = 'canvas,svg,iframe,video,object,embed';
+const detachedLive = new WeakMap(); // op -> last removed live node (keeps rendering)
+const normText = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
-/** @returns {{type:'delete', id:string, parentId:string, nextSiblingId:string|null, html:string}} */
+/** Live parent can be rebuilt from source HTML without losing rendered/generated content. */
+function isPlain(liveParent, srcParent) {
+  return !!liveParent && !!srcParent && !liveParent.querySelector(RENDERED)
+    && normText(liveParent.textContent) === normText(srcParent.textContent);
+}
+
+/** @returns {{type:'delete', id, parentId, nextSiblingId, html, parentBefore, parentAfter}} */
 export function deleteElement(model, view, id) {
   const src = getSource(model, id);
   if (!src) throw new Error(`no element ${id}`);
   if (src === model.doc.body || src === model.doc.documentElement) throw new Error('cannot delete body');
+  const srcParent = src.parentElement;
   const live = view.liveById(id);
+  const liveParent = live?.parentElement;
+  const plain = isPlain(liveParent, srcParent);
   const op = {
     type: 'delete', id,
-    parentId: src.parentElement.getAttribute(ID_ATTR),
+    parentId: srcParent.getAttribute(ID_ATTR),
     nextSiblingId: src.nextElementSibling?.getAttribute(ID_ATTR) ?? null,
     html: src.outerHTML,
+    parentBefore: srcParent.innerHTML,
+    // Decided once, while the deleted node is still present: a parent holding
+    // rendered output (e.g. the chart being deleted) must never be re-parsed.
+    livePlain: plain,
   };
-  detached.set(op, {
-    src, srcParent: src.parentNode, srcNext: src.nextSibling,
-    live, liveParent: live?.parentNode, liveNext: live?.nextSibling,
-  });
   if (view.selectedId?.() === id) view.select(null);
   view.clearHover?.();
   src.remove();
-  live?.remove();
+  op.parentAfter = srcParent.innerHTML;
+  if (live) {
+    if (plain) liveParent.innerHTML = op.parentAfter;
+    else { detachedLive.set(op, live); live.remove(); }
+  }
   return op;
 }
 
-function reinsert(node, parent, next) {
-  if (!node || !parent) return;
-  if (next && next.parentNode === parent) parent.insertBefore(node, next);
-  else parent.appendChild(node);
+function replayDelete(model, view, op, direction) {
+  const srcParent = getSource(model, op.parentId);
+  const liveParent = view.liveById(op.parentId);
+  const plain = op.livePlain;
+  if (srcParent) srcParent.innerHTML = direction === 'undo' ? op.parentBefore : op.parentAfter;
+  if (!liveParent) return;
+  if (plain) { liveParent.innerHTML = direction === 'undo' ? op.parentBefore : op.parentAfter; return; }
+  if (direction === 'redo') {
+    const live = view.liveById(op.id);
+    if (view.selectedId?.() === op.id) view.select(null);
+    if (live) { detachedLive.set(op, live); live.remove(); }
+    return;
+  }
+  const node = detachedLive.get(op);
+  if (!node || view.liveById(op.id)) return;
+  const next = op.nextSiblingId ? view.liveById(op.nextSiblingId) : null;
+  if (next && next.parentElement === liveParent) liveParent.insertBefore(node, next);
+  else liveParent.appendChild(node);
 }
 
 function applyOp(model, view, op, direction) {
@@ -42,18 +77,8 @@ function applyOp(model, view, op, direction) {
     const live = view.liveById(op.id);
     if (src) src.innerHTML = html;
     if (live) live.innerHTML = html;
-    return;
-  }
-  if (op.type === 'delete') {
-    const d = detached.get(op);
-    if (direction === 'undo') {
-      reinsert(d.src, d.srcParent, d.srcNext);
-      reinsert(d.live, d.liveParent, d.liveNext);
-    } else {
-      if (view.selectedId?.() === op.id) view.select(null);
-      d.src.remove();
-      d.live?.remove();
-    }
+  } else if (op.type === 'delete') {
+    replayDelete(model, view, op, direction);
   }
 }
 
@@ -84,7 +109,6 @@ export function createHistory(model, view) {
     canRedo: () => pos < stack.length,
     dirty: () => pos !== savedPos,
     markSaved() { savedPos = pos; },
-    /** id touched by the op that the next undo would revert (for re-selecting). */
     peek: () => stack[pos - 1] ?? null,
   };
 }

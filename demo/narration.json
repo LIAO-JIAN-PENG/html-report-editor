@@ -1,0 +1,15 @@
+{
+  "voice": { "say": "Meijia", "azure": "zh-TW-HsiaoChenNeural", "elevenlabs": "" },
+  "segments": [
+    { "id": "hook",    "caption": "AI 生成的報告很好，但想微調就得重新生成？", "vo": "AI 幫你生成的報告，圖表、表格一應俱全。可是只想改一句話，卻得叫 AI 整份重來？" },
+    { "id": "open",    "caption": "開啟報告：把 HTML 檔拖進來即可",             "vo": "現在，把報告直接拖進 HTML Report Editor，馬上就能編輯。" },
+    { "id": "title",   "caption": "雙擊標題，直接修改",                          "vo": "標題想換？雙擊，直接改。" },
+    { "id": "caption", "caption": "修改圖表下方的說明文字",                      "vo": "圖表下方的說明文字，一樣點了就改。" },
+    { "id": "table",   "caption": "表格數字直接改",                              "vo": "表格裡的數字，也能當場修正。" },
+    { "id": "para",    "caption": "多餘段落：點一下選取，按 Delete",             "vo": "用不到的段落？點一下，按 Delete，乾淨俐落。" },
+    { "id": "chart",   "caption": "整個圖表也能刪除：↑ 選到外層，再按 Delete",   "vo": "整張流程圖不需要？往上選一層，整塊刪除。" },
+    { "id": "undo",    "caption": "刪錯了？⌘Z 一鍵復原",                         "vo": "刪錯了也別擔心，Command Z 一鍵還原，圖表完好如初。" },
+    { "id": "save",    "caption": "儲存後重新開啟，圖表依然正常運作",            "vo": "存檔後重新打開，圖表和流程圖，照樣正常運作。" },
+    { "id": "outro",   "caption": "HTML Report Editor：小修改，不必再叫 AI 重來", "vo": "HTML Report Editor。單一檔案，免安裝。小修改，不用再麻煩 AI。" }
+  ]
+}

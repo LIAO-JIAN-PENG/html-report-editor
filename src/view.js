@@ -42,21 +42,16 @@ export const labelOf = (tag) => LABELS[tag] || tag;
  * @param {{onSelect?:Function,onEdit?:Function,onNotice?:Function,onKey?:Function}} cb
  */
 export function mountView(iframe, model, cb = {}) {
-  // Attach as soon as the new srcdoc document exists — NOT on `load`, which
-  // waits for the report's CDN scripts and would ignore early clicks.
-  const previous = iframe.contentDocument;
+  // A one-line bootstrap script, injected first in <head> of the VIEW copy only
+  // (never into the source), hands the report window to us before any report
+  // script runs. So our listeners are registered first, and we do not wait
+  // for `load`, which would block on the report's CDN scripts.
+  const token = `__hedAttach_${Math.random().toString(36).slice(2)}`;
   iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
-  iframe.srcdoc = sourceForView(model);
   return new Promise((resolve) => {
-    const poll = () => {
-      const doc = iframe.contentDocument;
-      if (doc && doc !== previous && doc.URL === 'about:srcdoc' && doc.documentElement) {
-        resolve(attach(iframe, model, cb));
-      } else {
-        setTimeout(poll, 4);
-      }
-    };
-    poll();
+    window[token] = () => { delete window[token]; resolve(attach(iframe, model, cb)); };
+    const boot = `<script id="hed-boot">parent[${JSON.stringify(token)}]&&parent[${JSON.stringify(token)}]()<\/script>`;
+    iframe.srcdoc = sourceForView(model).replace(/<head(\s[^>]*)?>/i, (m) => m + boot);
   });
 }
 
@@ -78,10 +73,14 @@ function attach(iframe, model, cb) {
   const resolveTarget = (node) => {
     let el = node && node.nodeType === 1 ? node : node?.parentElement;
     if (!el || el === tag) return null;
-    const found = el.closest(`[${ID_ATTR}]`);
+    let found = el.closest(`[${ID_ATTR}]`);
+    let cloned = false;
+    while (found && !isUnique(found)) { cloned = true; found = found.parentElement?.closest(`[${ID_ATTR}]`); }
     if (!found || found === doc.body) return null;
-    return { el: found, generated: found !== el && !el.hasAttribute(ID_ATTR) && isGenerated(el, found) };
+    return { el: found, generated: cloned || (found !== el && isGenerated(el, found)) };
   };
+  // Scripts that cloneNode() copy our ids; a duplicated id is not addressable.
+  const isUnique = (el) => doc.querySelectorAll(`[${ID_ATTR}="${CSS.escape(el.getAttribute(ID_ATTR))}"]`).length === 1;
   // A node inside an id'd element is "generated" when it has no id itself and
   // any element between it and the id'd ancestor lacks one too.
   const isGenerated = (el, found) => {
@@ -93,9 +92,9 @@ function attach(iframe, model, cb) {
     const t = tagOf(el);
     if (NEVER_EDIT.has(t) || el.querySelector(BLOCK_CHILD)) return false;
     const src = getSource(model, el.getAttribute(ID_ATTR));
-    if (!src) return false;
-    const text = norm(el.textContent);
-    return text !== '' && text === norm(src.textContent);
+    if (!src || !isUnique(el) || norm(el.textContent) === '') return false;
+    // Any markup a report script added at runtime would otherwise be saved.
+    return cleanHtml(el) === src.innerHTML;
   };
 
   const pathOf = (el) => {
@@ -187,7 +186,10 @@ function attach(iframe, model, cb) {
   doc.addEventListener('mouseleave', () => setHover(null), true);
   doc.documentElement.addEventListener('mouseleave', () => setHover(null));
 
-  doc.addEventListener('click', (ev) => {
+  const own = (ev) => ev.stopImmediatePropagation();
+  win.addEventListener('click', (ev) => {
+    if (ev.altKey && !editing) return; // Alt/Option+click: let the report's own widget react
+    own(ev);
     if (editing && editing.el.contains(ev.target)) return; // caret placement
     if (ev.target.closest?.('a')) ev.preventDefault();
     const t = resolveTarget(ev.target);
@@ -196,7 +198,9 @@ function attach(iframe, model, cb) {
     selectEl(t.el);
   }, true);
 
-  doc.addEventListener('dblclick', (ev) => {
+  win.addEventListener('dblclick', (ev) => {
+    if (ev.altKey && !editing) return;
+    own(ev);
     if (editing && editing.el.contains(ev.target)) return;
     const t = resolveTarget(ev.target);
     if (!t) return;
@@ -205,7 +209,10 @@ function attach(iframe, model, cb) {
     cb.onNotice?.(GENERATED_NOTICE);
   }, true);
 
-  doc.addEventListener('keydown', (ev) => {
+  win.addEventListener('keyup', own, true);
+  win.addEventListener('keypress', own, true);
+  win.addEventListener('keydown', (ev) => {
+    own(ev);
     if (editing) {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
         ev.preventDefault(); commit(); return;

@@ -9,7 +9,7 @@ const ID_ATTR = 'data-hed-id';
 export function parseReport(html) {
   const m = /^\s*(<!doctype[^>]*>)/i.exec(html);
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  const model = { doc, doctype: m ? m[1] : '<!DOCTYPE html>', seq: 0 };
+  const model = { doc, doctype: m ? m[1] : '', seq: 0 }; // no doctype stays no doctype (quirks mode)
   for (const el of [doc.body, ...doc.body.querySelectorAll('*')]) {
     el.setAttribute(ID_ATTR, nextId(model));
   }
@@ -28,7 +28,18 @@ export function getSource(model, id) {
 
 /** Serialized source including ids — what the iframe renders. */
 export function sourceForView(model) {
-  return `${model.doctype}\n${model.doc.documentElement.outerHTML}`;
+  return serialize(model, model.doc.documentElement);
+}
+
+// Everything at document level, in order: doctype as written, comments, <html>.
+function serialize(model, root) {
+  const parts = [];
+  for (const n of model.doc.childNodes) {
+    if (n.nodeType === Node.DOCUMENT_TYPE_NODE) { if (model.doctype) parts.push(model.doctype); }
+    else if (n.nodeType === Node.COMMENT_NODE) parts.push(`<!--${n.data}-->`);
+    else if (n === model.doc.documentElement) parts.push(root.outerHTML);
+  }
+  return parts.join('\n');
 }
 
 /** Clean HTML for saving: ids stripped, charset guaranteed. */
@@ -42,7 +53,7 @@ export function exportHtml(model) {
     meta.setAttribute('charset', 'utf-8');
     head.prepend(meta);
   }
-  return `${model.doctype}\n${root.outerHTML}`;
+  return serialize(model, root);
 }
 
 export { ID_ATTR };

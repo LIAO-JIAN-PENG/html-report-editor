@@ -204,7 +204,7 @@ const ID_ATTR = 'data-hed-id';
 function parseReport(html) {
   const m = /^\s*(<!doctype[^>]*>)/i.exec(html);
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  const model = { doc, doctype: m ? m[1] : '<!DOCTYPE html>', seq: 0 };
+  const model = { doc, doctype: m ? m[1] : '', seq: 0 }; // no doctype stays no doctype (quirks mode)
   for (const el of [doc.body, ...doc.body.querySelectorAll('*')]) {
     el.setAttribute(ID_ATTR, nextId(model));
   }
@@ -223,7 +223,18 @@ function getSource(model, id) {
 
 /** Serialized source including ids — what the iframe renders. */
 function sourceForView(model) {
-  return `${model.doctype}\n${model.doc.documentElement.outerHTML}`;
+  return serialize(model, model.doc.documentElement);
+}
+
+// Everything at document level, in order: doctype as written, comments, <html>.
+function serialize(model, root) {
+  const parts = [];
+  for (const n of model.doc.childNodes) {
+    if (n.nodeType === Node.DOCUMENT_TYPE_NODE) { if (model.doctype) parts.push(model.doctype); }
+    else if (n.nodeType === Node.COMMENT_NODE) parts.push(`<!--${n.data}-->`);
+    else if (n === model.doc.documentElement) parts.push(root.outerHTML);
+  }
+  return parts.join('\n');
 }
 
 /** Clean HTML for saving: ids stripped, charset guaranteed. */
@@ -237,7 +248,7 @@ function exportHtml(model) {
     meta.setAttribute('charset', 'utf-8');
     head.prepend(meta);
   }
-  return `${model.doctype}\n${root.outerHTML}`;
+  return serialize(model, root);
 }
 
 
@@ -285,21 +296,16 @@ const labelOf = (tag) => LABELS[tag] || tag;
  * @param {{onSelect?:Function,onEdit?:Function,onNotice?:Function,onKey?:Function}} cb
  */
 function mountView(iframe, model, cb = {}) {
-  // Attach as soon as the new srcdoc document exists — NOT on `load`, which
-  // waits for the report's CDN scripts and would ignore early clicks.
-  const previous = iframe.contentDocument;
+  // A one-line bootstrap script, injected first in <head> of the VIEW copy only
+  // (never into the source), hands the report window to us before any report
+  // script runs. So our listeners are registered first, and we do not wait
+  // for `load`, which would block on the report's CDN scripts.
+  const token = `__hedAttach_${Math.random().toString(36).slice(2)}`;
   iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
-  iframe.srcdoc = sourceForView(model);
   return new Promise((resolve) => {
-    const poll = () => {
-      const doc = iframe.contentDocument;
-      if (doc && doc !== previous && doc.URL === 'about:srcdoc' && doc.documentElement) {
-        resolve(attach(iframe, model, cb));
-      } else {
-        setTimeout(poll, 4);
-      }
-    };
-    poll();
+    window[token] = () => { delete window[token]; resolve(attach(iframe, model, cb)); };
+    const boot = `<script id="hed-boot">parent[${JSON.stringify(token)}]&&parent[${JSON.stringify(token)}]()<\/script>`;
+    iframe.srcdoc = sourceForView(model).replace(/<head(\s[^>]*)?>/i, (m) => m + boot);
   });
 }
 
@@ -321,10 +327,14 @@ function attach(iframe, model, cb) {
   const resolveTarget = (node) => {
     let el = node && node.nodeType === 1 ? node : node?.parentElement;
     if (!el || el === tag) return null;
-    const found = el.closest(`[${ID_ATTR}]`);
+    let found = el.closest(`[${ID_ATTR}]`);
+    let cloned = false;
+    while (found && !isUnique(found)) { cloned = true; found = found.parentElement?.closest(`[${ID_ATTR}]`); }
     if (!found || found === doc.body) return null;
-    return { el: found, generated: found !== el && !el.hasAttribute(ID_ATTR) && isGenerated(el, found) };
+    return { el: found, generated: cloned || (found !== el && isGenerated(el, found)) };
   };
+  // Scripts that cloneNode() copy our ids; a duplicated id is not addressable.
+  const isUnique = (el) => doc.querySelectorAll(`[${ID_ATTR}="${CSS.escape(el.getAttribute(ID_ATTR))}"]`).length === 1;
   // A node inside an id'd element is "generated" when it has no id itself and
   // any element between it and the id'd ancestor lacks one too.
   const isGenerated = (el, found) => {
@@ -336,9 +346,9 @@ function attach(iframe, model, cb) {
     const t = tagOf(el);
     if (NEVER_EDIT.has(t) || el.querySelector(BLOCK_CHILD)) return false;
     const src = getSource(model, el.getAttribute(ID_ATTR));
-    if (!src) return false;
-    const text = norm(el.textContent);
-    return text !== '' && text === norm(src.textContent);
+    if (!src || !isUnique(el) || norm(el.textContent) === '') return false;
+    // Any markup a report script added at runtime would otherwise be saved.
+    return cleanHtml(el) === src.innerHTML;
   };
 
   const pathOf = (el) => {
@@ -430,7 +440,10 @@ function attach(iframe, model, cb) {
   doc.addEventListener('mouseleave', () => setHover(null), true);
   doc.documentElement.addEventListener('mouseleave', () => setHover(null));
 
-  doc.addEventListener('click', (ev) => {
+  const own = (ev) => ev.stopImmediatePropagation();
+  win.addEventListener('click', (ev) => {
+    if (ev.altKey && !editing) return; // Alt/Option+click: let the report's own widget react
+    own(ev);
     if (editing && editing.el.contains(ev.target)) return; // caret placement
     if (ev.target.closest?.('a')) ev.preventDefault();
     const t = resolveTarget(ev.target);
@@ -439,7 +452,9 @@ function attach(iframe, model, cb) {
     selectEl(t.el);
   }, true);
 
-  doc.addEventListener('dblclick', (ev) => {
+  win.addEventListener('dblclick', (ev) => {
+    if (ev.altKey && !editing) return;
+    own(ev);
     if (editing && editing.el.contains(ev.target)) return;
     const t = resolveTarget(ev.target);
     if (!t) return;
@@ -448,7 +463,10 @@ function attach(iframe, model, cb) {
     cb.onNotice?.(GENERATED_NOTICE);
   }, true);
 
-  doc.addEventListener('keydown', (ev) => {
+  win.addEventListener('keyup', own, true);
+  win.addEventListener('keypress', own, true);
+  win.addEventListener('keydown', (ev) => {
+    own(ev);
     if (editing) {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
         ev.preventDefault(); commit(); return;
@@ -504,40 +522,75 @@ function cleanHtml(el) {
 }
 
 // ---- history.js ----
-// Delete + undo/redo. Every operation is applied to BOTH the source model and
-// the live view. Deleted nodes are kept detached (not re-parsed) so that a
-// restored chart/diagram comes back already rendered.
+// Delete + undo/redo, applied to BOTH the source model and the live view.
+//
+// History is linear, so when an op is replayed its parent is in exactly the
+// state it was in when the op was recorded. Deletes therefore snapshot the
+// parent's source innerHTML before/after and replay by id — never by a stored
+// node reference, which goes stale as soon as an edit re-parses the parent.
+// In the live view a parent that holds rendered output (canvas/svg/script
+// text) must not be re-parsed, so there the detached rendered node is
+// re-inserted next to its recorded sibling instead.
 
 
-const detached = new WeakMap(); // op -> { src, live, srcNext, liveNext, srcParent, liveParent }
+const RENDERED = 'canvas,svg,iframe,video,object,embed';
+const detachedLive = new WeakMap(); // op -> last removed live node (keeps rendering)
+const normText = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
-/** @returns {{type:'delete', id:string, parentId:string, nextSiblingId:string|null, html:string}} */
+/** Live parent can be rebuilt from source HTML without losing rendered/generated content. */
+function isPlain(liveParent, srcParent) {
+  return !!liveParent && !!srcParent && !liveParent.querySelector(RENDERED)
+    && normText(liveParent.textContent) === normText(srcParent.textContent);
+}
+
+/** @returns {{type:'delete', id, parentId, nextSiblingId, html, parentBefore, parentAfter}} */
 function deleteElement(model, view, id) {
   const src = getSource(model, id);
   if (!src) throw new Error(`no element ${id}`);
   if (src === model.doc.body || src === model.doc.documentElement) throw new Error('cannot delete body');
+  const srcParent = src.parentElement;
   const live = view.liveById(id);
+  const liveParent = live?.parentElement;
+  const plain = isPlain(liveParent, srcParent);
   const op = {
     type: 'delete', id,
-    parentId: src.parentElement.getAttribute(ID_ATTR),
+    parentId: srcParent.getAttribute(ID_ATTR),
     nextSiblingId: src.nextElementSibling?.getAttribute(ID_ATTR) ?? null,
     html: src.outerHTML,
+    parentBefore: srcParent.innerHTML,
+    // Decided once, while the deleted node is still present: a parent holding
+    // rendered output (e.g. the chart being deleted) must never be re-parsed.
+    livePlain: plain,
   };
-  detached.set(op, {
-    src, srcParent: src.parentNode, srcNext: src.nextSibling,
-    live, liveParent: live?.parentNode, liveNext: live?.nextSibling,
-  });
   if (view.selectedId?.() === id) view.select(null);
   view.clearHover?.();
   src.remove();
-  live?.remove();
+  op.parentAfter = srcParent.innerHTML;
+  if (live) {
+    if (plain) liveParent.innerHTML = op.parentAfter;
+    else { detachedLive.set(op, live); live.remove(); }
+  }
   return op;
 }
 
-function reinsert(node, parent, next) {
-  if (!node || !parent) return;
-  if (next && next.parentNode === parent) parent.insertBefore(node, next);
-  else parent.appendChild(node);
+function replayDelete(model, view, op, direction) {
+  const srcParent = getSource(model, op.parentId);
+  const liveParent = view.liveById(op.parentId);
+  const plain = op.livePlain;
+  if (srcParent) srcParent.innerHTML = direction === 'undo' ? op.parentBefore : op.parentAfter;
+  if (!liveParent) return;
+  if (plain) { liveParent.innerHTML = direction === 'undo' ? op.parentBefore : op.parentAfter; return; }
+  if (direction === 'redo') {
+    const live = view.liveById(op.id);
+    if (view.selectedId?.() === op.id) view.select(null);
+    if (live) { detachedLive.set(op, live); live.remove(); }
+    return;
+  }
+  const node = detachedLive.get(op);
+  if (!node || view.liveById(op.id)) return;
+  const next = op.nextSiblingId ? view.liveById(op.nextSiblingId) : null;
+  if (next && next.parentElement === liveParent) liveParent.insertBefore(node, next);
+  else liveParent.appendChild(node);
 }
 
 function applyOp(model, view, op, direction) {
@@ -547,18 +600,8 @@ function applyOp(model, view, op, direction) {
     const live = view.liveById(op.id);
     if (src) src.innerHTML = html;
     if (live) live.innerHTML = html;
-    return;
-  }
-  if (op.type === 'delete') {
-    const d = detached.get(op);
-    if (direction === 'undo') {
-      reinsert(d.src, d.srcParent, d.srcNext);
-      reinsert(d.live, d.liveParent, d.liveNext);
-    } else {
-      if (view.selectedId?.() === op.id) view.select(null);
-      d.src.remove();
-      d.live?.remove();
-    }
+  } else if (op.type === 'delete') {
+    replayDelete(model, view, op, direction);
   }
 }
 
@@ -589,7 +632,6 @@ function createHistory(model, view) {
     canRedo: () => pos < stack.length,
     dirty: () => pos !== savedPos,
     markSaved() { savedPos = pos; },
-    /** id touched by the op that the next undo would revert (for re-selecting). */
     peek: () => stack[pos - 1] ?? null,
   };
 }
