@@ -1,0 +1,215 @@
+// Scripted product demo → demo/raw/*.webm (convert with ffmpeg, see README).
+// Run: npm run build && node demo/record.mjs
+import { chromium } from '@playwright/test';
+import { readFileSync, mkdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const W = 1440, H = 900;
+const rawDir = path.join(root, 'demo/raw');
+rmSync(rawDir, { recursive: true, force: true });
+mkdirSync(rawDir, { recursive: true });
+const sample = readFileSync(path.join(root, 'samples/ai-report.html'), 'utf8');
+const savedPath = path.join(rawDir, 'saved.html');
+
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: rawDir, size: { width: W, height: H } }, acceptDownloads: true });
+const page = await context.newPage();
+await page.addInitScript(() => { window.__HED_FORCE_DOWNLOAD = true; });
+page.on('download', (d) => d.saveAs(savedPath));
+await page.goto(pathToFileURL(path.join(root, 'editor.html')).href);
+const frame = page.frameLocator('#report');
+const wait = (ms) => page.waitForTimeout(ms);
+
+// ---------- overlay: cursor, captions, key badges, title cards ----------
+await page.evaluate(() => {
+  const css = document.createElement('style');
+  css.textContent = `
+  #demo-cursor{position:fixed;z-index:99999;width:22px;height:22px;margin:-3px 0 0 -3px;pointer-events:none;
+    left:720px;top:450px;transition:transform .12s}
+  #demo-cursor svg{filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
+  #demo-cursor.down{transform:scale(.82)}
+  .demo-ripple{position:fixed;z-index:99998;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:50%;
+    border:3px solid #3355e0;pointer-events:none;animation:rip .5s ease-out forwards}
+  @keyframes rip{from{opacity:.9;transform:scale(.3)}to{opacity:0;transform:scale(1.6)}}
+  #demo-caption{position:fixed;z-index:99997;left:50%;bottom:64px;transform:translateX(-50%);pointer-events:none;
+    background:rgba(20,28,48,.92);color:#fff;font:600 24px/1.4 -apple-system,"PingFang TC",sans-serif;
+    padding:14px 28px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);opacity:0;transition:opacity .3s;white-space:nowrap}
+  #demo-caption.show{opacity:1}
+  #demo-key{position:fixed;z-index:99997;right:28px;bottom:64px;pointer-events:none;opacity:0;transition:opacity .2s;
+    background:#fff;color:#1c2740;border:1px solid #c9d1e0;border-bottom-width:3px;border-radius:8px;
+    font:700 20px/1 -apple-system,sans-serif;padding:10px 16px}
+  #demo-key.show{opacity:1}
+  #demo-card{position:fixed;inset:0;z-index:100000;background:#1c2740;color:#fff;display:grid;place-content:center;
+    text-align:center;font-family:-apple-system,"PingFang TC",sans-serif;transition:opacity .6s}
+  #demo-card h1{font-size:54px;margin:0 0 14px;font-weight:750}
+  #demo-card p{font-size:24px;margin:0;color:#b9c4dd}
+  #demo-card.hide{opacity:0;pointer-events:none}`;
+  document.head.appendChild(css);
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="demo-cursor"><svg width="22" height="26" viewBox="0 0 22 26"><path d="M2 2l17 11-8 1.5L7 23z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+    <div id="demo-caption"></div><div id="demo-key"></div>
+    <div id="demo-card"><div><h1>HTML Report Editor</h1><p>AI 報告的最後一哩，自己改就好</p></div></div>`);
+});
+
+let cx = 720, cy = 450;
+async function moveTo(x, y, ms = 650) {
+  const steps = Math.max(8, Math.round(ms / 16));
+  const sx = cx, sy = cy;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    cx = sx + (x - sx) * e; cy = sy + (y - sy) * e;
+    await page.mouse.move(cx, cy);
+    await page.evaluate(([x, y]) => { const c = document.getElementById('demo-cursor'); c.style.left = `${x}px`; c.style.top = `${y}px`; }, [cx, cy]);
+  }
+}
+async function ripple() {
+  await page.evaluate(([x, y]) => {
+    const r = Object.assign(document.createElement('div'), { className: 'demo-ripple' });
+    r.style.left = `${x}px`; r.style.top = `${y}px`; document.body.appendChild(r); setTimeout(() => r.remove(), 600);
+    const c = document.getElementById('demo-cursor'); c.classList.add('down'); setTimeout(() => c.classList.remove('down'), 140);
+  }, [cx, cy]);
+}
+async function center(locator, dx = 0) {
+  const b = await locator.boundingBox();
+  return [b.x + Math.min(b.width / 2, 160) + dx, b.y + b.height / 2];
+}
+async function click(locator, { double = false, dx = 0 } = {}) {
+  const [x, y] = await center(locator, dx);
+  await moveTo(x, y);
+  await wait(180);
+  await ripple();
+  if (double) await page.mouse.dblclick(x, y); else await page.mouse.click(x, y);
+  await wait(250);
+}
+async function caption(text, hold = 0) {
+  await page.evaluate((t) => { const c = document.getElementById('demo-caption'); c.textContent = t; c.classList.add('show'); }, text);
+  if (hold) await wait(hold);
+}
+async function key(combo, label) {
+  await page.evaluate((l) => { const k = document.getElementById('demo-key'); k.textContent = l; k.classList.add('show'); }, label);
+  await wait(350);
+  await page.keyboard.press(combo);
+  await wait(700);
+  await page.evaluate(() => document.getElementById('demo-key').classList.remove('show'));
+}
+async function typeSlow(text) { await page.keyboard.type(text, { delay: 75 }); }
+async function scrollReport(selector) {
+  await frame.locator(selector).evaluate((el) => {
+    const top = el.getBoundingClientRect().top + el.ownerDocument.defaultView.scrollY - 140;
+    el.ownerDocument.defaultView.scrollTo({ top, behavior: 'smooth' });
+  });
+  await wait(1500);
+}
+async function dropFile(name, text) {
+  await page.evaluate(([name, text]) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], name, { type: 'text/html' }));
+    window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true }));
+    window.__demoDrop = () => document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, [name, text]);
+  await wait(1500);
+  await page.evaluate(() => window.__demoDrop());
+  await frame.locator('h1').waitFor();
+}
+
+// ---------- the story ----------
+await wait(1800);
+await page.evaluate(() => document.getElementById('demo-card').classList.add('hide'));
+await wait(700);
+
+// 1
+await caption("AI 生成的報告很好，但想微調就得重新生成？", 3800);
+
+// 2
+await caption('開啟報告：把 HTML 檔拖進來即可');
+await moveTo(720, 470, 900);
+await wait(600);
+await dropFile('q3-report.html', sample);
+await frame.locator('#flow svg').waitFor({ timeout: 20000 });
+await wait(2200);
+
+// 3
+await caption('雙擊標題，直接修改');
+await click(frame.locator('h1'), { double: true });
+await page.keyboard.press('ControlOrMeta+A');
+await typeSlow('Lumen Notes Q3 營運報告（主管簡報版）');
+await wait(300);
+await key('Enter', 'Enter');
+await wait(1500);
+
+// 4
+await caption('修改圖表下方的說明文字');
+await scrollReport('#chart');
+await click(frame.locator('#chart figcaption'), { double: true });
+await page.keyboard.press('ControlOrMeta+A');
+await typeSlow('圖 1：1–9 月 MAU（萬人）。AI 摘要上線後連續三個月創新高。');
+await key('Enter', 'Enter');
+await wait(1500);
+
+// 5
+await caption('表格數字直接改');
+await scrollReport('#kpi');
+const cell = frame.locator('tbody tr:nth-child(3) td:nth-child(3)');
+await click(cell, { double: true });
+await page.keyboard.press('ControlOrMeta+A');
+await typeSlow('26%');
+await key('Enter', 'Enter');
+const delta = frame.locator('tbody tr:nth-child(3) td:nth-child(4)');
+await click(delta, { double: true });
+await page.keyboard.press('ControlOrMeta+A');
+await typeSlow('-5pt');
+await key('Enter', 'Enter');
+await wait(700);
+
+// 6
+await caption('多餘段落：點一下選取，按 Delete');
+await scrollReport('#growth > p');
+await click(frame.locator('#growth > p'));
+await wait(700);
+await key('Delete', 'Delete');
+await wait(1500);
+
+// 7
+await caption('整個圖表也能刪除：↑ 選到外層，再按 Delete');
+await scrollReport('#flow');
+await click(frame.locator('#flow svg').first());
+await wait(500);
+await key('ArrowUp', '↑');
+await wait(500);
+await key('Delete', 'Delete');
+await wait(1000);
+
+// 8
+await caption('刪錯了？⌘Z 一鍵復原');
+await key('ControlOrMeta+Z', '⌘ Z');
+await frame.locator('#flow svg').waitFor();
+await wait(2200);
+
+// 9
+await caption('儲存後重新開啟，圖表依然正常運作');
+await click(page.locator('#btn-save'));
+await wait(1800);
+for (let i = 0; i < 20 && !(await import('node:fs')).existsSync(savedPath); i++) await wait(200);
+await dropFile('q3-report.html', readFileSync(savedPath, 'utf8'));
+await frame.locator('#flow svg').waitFor({ timeout: 20000 });
+await wait(800);
+await scrollReport('#growth');
+await wait(1200);
+await scrollReport('#flow');
+await wait(2200);
+
+// 10
+await caption('HTML Report Editor：小修改，不必再叫 AI 重來', 2600);
+await page.evaluate(() => {
+  const c = document.getElementById('demo-card');
+  c.querySelector('p').textContent = '單一檔案・免安裝・圖表原樣保留';
+  c.classList.remove('hide');
+});
+await wait(3000);
+
+const video = await page.video().path();
+await context.close();
+await browser.close();
+console.log(`video: ${video}`);
