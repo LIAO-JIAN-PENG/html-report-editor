@@ -6,6 +6,18 @@
 <script type="module">
   import * as model from '/src/model.js';
   window.hed = { ...model };
+  // Test helper: mount a report into the iframe and record callbacks.
+  window.mount = async (html) => {
+    const { mountView } = await import('/src/view.js');
+    window.events = { select: [], edit: [], notice: [], key: [] };
+    window.m = model.parseReport(html);
+    window.v = await mountView(document.getElementById('view'), window.m, {
+      onSelect: (i) => window.events.select.push(i),
+      onEdit: (o) => window.events.edit.push(o),
+      onNotice: (s) => window.events.notice.push(s),
+      onKey: (e) => window.events.key.push(e.key),
+    });
+  };
   window.hedReady = true;
 </script>
 </body></html>
