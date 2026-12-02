@@ -7,7 +7,7 @@
     "build": "node build.mjs",
     "test": "playwright test",
     "demo:assets": "node demo/assets.mjs",
-    "demo": "npm run build && node demo/tts.mjs azure && node demo/record.mjs && node demo/assets.mjs && node demo/mix.mjs",
+    "demo": "npm run build && node demo/tts.mjs elevenlabs && node demo/record.mjs && node demo/assets.mjs && node demo/mix.mjs",
     "demo:draft": "npm run build && node demo/tts.mjs say && node demo/record.mjs && node demo/mix.mjs"
   },
   "devDependencies": {

@@ -8,6 +8,11 @@
       "jessica": "cgSgspJ2msm6clMCkdW9",
       "lily": "pFZP5JQG7iQjIQuC4Bku",
       "chosen": "VwnQHodRyUyS7HFKSDK7"
+    },
+    "elevenlabs_model": "eleven_v4",
+    "elevenlabs_settings": {
+      "stability": 0.5,
+      "similarity_boost": 0.75
     }
   },
   "segments": [

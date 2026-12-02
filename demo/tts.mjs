@@ -47,8 +47,9 @@ const providers = {
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${id}?output_format=mp3_44100_128`, {
       method: 'POST',
       headers: { 'xi-api-key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2', language_code: 'zh',
-        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true } }),
+      // Model + settings come from narration.json so they match what was tuned in the ElevenLabs web UI.
+      body: JSON.stringify({ text, model_id: voice.elevenlabs_model || 'eleven_v4',
+        voice_settings: voice.elevenlabs_settings || { stability: 0.5, similarity_boost: 0.75 } }),
     });
     if (!res.ok) throw new Error(`ElevenLabs TTS ${res.status}: ${await res.text()}`);
     writeFileSync(`${tmp}.mp3`, Buffer.from(await res.arrayBuffer()));
