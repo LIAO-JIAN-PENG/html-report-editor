@@ -7,7 +7,7 @@
 //   demo/audio/bgm.(wav|mp3|m4a)    licensed music; if missing, a synthesized placeholder pad is used
 // Output: demo/html-report-editor-demo.mp4  (H.264 + AAC, loudness -14 LUFS)
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -52,11 +52,20 @@ const graph = [];
 const vo = [];
 const fx = [];
 
+// Every voice clip is gain-matched to the same loudness, so the voice/music
+// balance does not depend on which TTS voice was used.
+const VO_TARGET = -16; // LUFS
+const integrated = (f) => {
+  const res = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', f, '-af', 'ebur128=framelog=quiet', '-f', 'null', '-'], { encoding: 'utf8' });
+  const m = [...res.stderr.matchAll(/I:\s+(-?[\d.]+) LUFS/g)].pop();
+  return m ? Number(m[1]) : VO_TARGET;
+};
 for (const s of tl.segments) {
   const f = A('vo', `${s.id}.wav`);
   if (!existsSync(f)) continue;
   const i = add(f);
-  graph.push(`[${i}:a]aresample=48000,aformat=channel_layouts=mono,adelay=${ms(s.voAt)}:all=1[v${i}]`);
+  const gain = (VO_TARGET - integrated(f)).toFixed(2);
+  graph.push(`[${i}:a]aresample=48000,aformat=channel_layouts=mono,volume=${gain}dB,adelay=${ms(s.voAt)}:all=1[v${i}]`);
   vo.push(`[v${i}]`);
 }
 const level = { click: 0.55, key: 0.6, typing: 0.35, whoosh: 0.28, swell: 0.7 };

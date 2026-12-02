@@ -1,15 +1,15 @@
 {
   "provider": "elevenlabs",
   "durations": {
-    "hook": 8337,
-    "open": 6087,
-    "title": 2526,
-    "caption": 3807,
-    "table": 2981,
-    "para": 3952,
-    "chart": 4825,
-    "undo": 5263,
-    "save": 4817,
-    "outro": 6305
+    "hook": 8239,
+    "open": 6004,
+    "title": 2969,
+    "caption": 3492,
+    "table": 3111,
+    "para": 4172,
+    "chart": 4830,
+    "undo": 5080,
+    "save": 4778,
+    "outro": 5480
   }
 }

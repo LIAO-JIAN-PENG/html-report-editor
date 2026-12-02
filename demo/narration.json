@@ -2,11 +2,12 @@
   "voice": {
     "say": "Meijia",
     "azure": "zh-TW-HsiaoChenNeural",
-    "elevenlabs": "EXAVITQu4vr4xnSDxMaL",
+    "elevenlabs": "VwnQHodRyUyS7HFKSDK7",
     "elevenlabs_samples": {
       "sarah": "EXAVITQu4vr4xnSDxMaL",
       "jessica": "cgSgspJ2msm6clMCkdW9",
-      "lily": "pFZP5JQG7iQjIQuC4Bku"
+      "lily": "pFZP5JQG7iQjIQuC4Bku",
+      "chosen": "VwnQHodRyUyS7HFKSDK7"
     }
   },
   "segments": [
