@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>harness</title>
+<style>body{margin:0} iframe{width:1400px;height:860px;border:0}</style></head>
+<body>
+<iframe id="view"></iframe>
+<script type="module">
+  import * as model from '/src/model.js';
+  window.hed = { ...model };
+  window.hedReady = true;
+</script>
+</body></html>
